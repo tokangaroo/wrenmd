@@ -20,6 +20,12 @@ if (isWindows) {
   }
 }
 
+// 正文与代码块字体：自带中文，Windows / macOS 一致，不区分平台
+const monoFont = document.createElement("link");
+monoFont.rel = "stylesheet";
+monoFont.href = "/fonts/JetBrainsMapleMono/index.css";
+document.head.appendChild(monoFont);
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <App />

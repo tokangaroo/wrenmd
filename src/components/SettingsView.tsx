@@ -40,6 +40,7 @@ interface Props {
   onChange: (patch: Partial<Settings>) => void;
   onClose: () => void;
   onOpenRecent: (path: string) => void;
+  onClearRecent: () => void;
 }
 
 export default function SettingsView({
@@ -47,6 +48,7 @@ export default function SettingsView({
   onChange,
   onClose,
   onOpenRecent,
+  onClearRecent,
 }: Props) {
   const [section, setSection] = useState<Section>("general");
   const [testing, setTesting] = useState(false);
@@ -108,6 +110,7 @@ export default function SettingsView({
   const editorWrap = settings.editorWrap ?? true;
   const contentWidth: ContentWidth = settings.contentWidth ?? "normal";
   const plainTextWrap = settings.plainTextWrap ?? true;
+  const showRecent = settings.showRecentFiles ?? true;
   const newFileType: NewType = settings.newFileType ?? "md";
   const menuOn = settings.newFileMenuEnabled ?? false;
   const types: NewType[] = (settings.newFileTypes ?? ["md", "txt"]) as NewType[];
@@ -282,6 +285,18 @@ export default function SettingsView({
                   { value: "edit", label: "编辑" },
                 ]}
               />
+            </Row>
+            <Row title="显示最近打开" desc="在欢迎页展示最近打开的文件记录，关闭后仅隐藏列表，不删除记录">
+              <Toggle checked={showRecent} onChange={(v) => onChange({ showRecentFiles: v })} />
+            </Row>
+            <Row title="最近打开记录" desc="清除后不可恢复，快速切换里的历史也会一并清空">
+              <button
+                className="toolbar-btn danger"
+                onClick={onClearRecent}
+                disabled={!settings.recentFiles?.length}
+              >
+                清除记录
+              </button>
             </Row>
           </Section>
         )}

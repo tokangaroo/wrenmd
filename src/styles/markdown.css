@@ -25,8 +25,8 @@
 
   color: var(--md-fg);
   color-scheme: light;
-  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text",
-    "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif);
+  font-family: "JetBrainsMapleMono", var(--font-sans, -apple-system, BlinkMacSystemFont,
+    "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif);
   font-size: 16px;
   line-height: 1.8;
   word-wrap: break-word;
@@ -277,7 +277,7 @@
 
 .markdown-body th {
   background: var(--md-table-head-bg);
-  font-weight: 600;
+  font-weight: 700;
   white-space: nowrap;
 }
 
@@ -361,7 +361,7 @@
 
 /* 引用代码 */
 .markdown-body strong {
-  font-weight: 650;
+  font-weight: 700;
 }
 
 /* 脚注 */
@@ -501,7 +501,7 @@
 }
 
 .markdown-body .hljs-strong {
-  font-weight: bold;
+  font-weight: 700;
 }
 
 .markdown-body .hljs-addition {

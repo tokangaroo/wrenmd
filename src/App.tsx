@@ -496,6 +496,14 @@ export default function App() {
     []
   );
 
+  // 清除最近打开记录：欢迎页与快速切换共用同一份数据
+  const clearRecentFiles = useCallback(async () => {
+    const ok = await askConfirm("确定清除最近打开记录？", { danger: true, confirmText: "清除" });
+    if (!ok) return;
+    saveSettings({ recentFiles: [] });
+    showToast("最近打开记录已清除");
+  }, [askConfirm, saveSettings, showToast]);
+
   const askPrompt = useCallback(
     (message: string, opts?: { defaultValue?: string; placeholder?: string }) =>
       new Promise<string | null>((resolve) => {
@@ -1508,6 +1516,7 @@ export default function App() {
                 onOpenFile={pickFile}
                 onOpenDir={() => void openFolder()}
                 recentFiles={settings.recentFiles ?? []}
+                showRecent={settings.showRecentFiles !== false}
                 onOpenRecent={(p) => void openRecent(p)}
               />
             )}
@@ -1636,6 +1645,7 @@ export default function App() {
           settings={settings}
           onChange={updateSettings}
           onClose={() => setShowSettings(false)}
+          onClearRecent={() => void clearRecentFiles()}
           onOpenRecent={async (path) => {
             setShowSettings(false);
             await openRecent(path);
@@ -1651,12 +1661,14 @@ function WelcomeScreen({
   onOpenFile,
   onOpenDir,
   recentFiles = [],
+  showRecent = true,
   onOpenRecent,
 }: {
   onNewFile: () => void;
   onOpenFile: () => void;
   onOpenDir: () => void;
   recentFiles?: string[];
+  showRecent?: boolean;
   onOpenRecent: (path: string) => void;
 }) {
   const recent = recentFiles.slice(0, 8);
@@ -1684,7 +1696,7 @@ function WelcomeScreen({
           <kbd>{modShift()}O</kbd>
         </button>
       </div>
-      {recent.length > 0 && (
+      {showRecent && recent.length > 0 && (
         <div className="welcome-recent">
           <div className="welcome-recent-title">最近打开</div>
           <div className="welcome-recent-list">

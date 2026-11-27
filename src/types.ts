@@ -44,6 +44,8 @@ export interface FileContent {
 
 export interface Settings {
   recentFiles: string[];
+  /** 欢迎页是否显示「最近打开」列表，默认显示 */
+  showRecentFiles?: boolean;
   theme?: "system" | "light" | "dark";
   /** 侧边栏是否显示（⌘⇧B 开关） */
   sidebarVisible?: boolean;

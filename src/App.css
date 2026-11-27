@@ -8,8 +8,8 @@
 :root {
   --font-sans: "MiSans", -apple-system, BlinkMacSystemFont, "SF Pro Text",
     "PingFang SC", "Segoe UI", "Microsoft YaHei UI", "Hiragino Sans GB", sans-serif;
-  --font-mono: "Cascadia Code", ui-monospace, "SF Mono", "JetBrains Mono", Menlo,
-    Consolas, monospace;
+  --font-mono: "JetBrainsMapleMono", "Cascadia Code", ui-monospace, "SF Mono",
+    Menlo, Consolas, monospace;
 }
 
 html,
@@ -76,7 +76,7 @@ body.sidebar-resizing {
 .sidebar-header .title {
   flex: 1;
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ui-fg);
   white-space: nowrap;
   overflow: hidden;
@@ -143,7 +143,7 @@ body.sidebar-resizing {
 
 .tree-node.active {
   color: var(--ui-accent);
-  font-weight: 500;
+  font-weight: 700;
   box-shadow: inset 2px 0 0 var(--ui-accent);
 }
 
@@ -215,8 +215,13 @@ body.sidebar-resizing {
   gap: 5px;
 }
 
-.toolbar-btn:hover {
+.toolbar-btn:hover:not(:disabled) {
   background: var(--ui-hover);
+}
+
+.toolbar-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .toolbar-btn.active {
@@ -367,7 +372,7 @@ body.sidebar-resizing {
   top: 0;
   z-index: 1;
   background: var(--ui-bg-side);
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ui-fg);
 }
 
@@ -459,7 +464,7 @@ thead .csv-rowno {
 .unsupported-view .uv-name {
   color: var(--ui-fg);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   max-width: 480px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -595,7 +600,7 @@ thead .csv-rowno {
   background: transparent;
   color: var(--ui-fg-weak);
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 700;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease,
     box-shadow 0.12s ease, transform 0.12s ease;
@@ -657,6 +662,8 @@ thead .csv-rowno {
 
 .edit-container .cm-scroller {
   padding: 48px 12px 96px;
+  /* CodeMirror 基础主题写死 fontFamily: monospace，需显式覆盖 */
+  font-family: var(--font-mono);
 }
 
 .edit-container .cm-editor.cm-focused {
@@ -771,13 +778,13 @@ thead .csv-rowno {
 
 .modal-title {
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 700;
   color: var(--ui-fg);
 }
 
 .modal-section {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ui-fg-weak);
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -1002,7 +1009,7 @@ thead .csv-rowno {
 
 .welcome-recent-title {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ui-fg-faint);
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -1085,7 +1092,7 @@ thead .csv-rowno {
   right: 0;
   text-align: center;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ui-fg);
   pointer-events: none;
   white-space: nowrap;
@@ -1176,7 +1183,7 @@ thead .csv-rowno {
   color: #fff;
 }
 
-.toolbar-btn.danger:hover {
+.toolbar-btn.danger:hover:not(:disabled) {
   opacity: 0.92;
 }
 
@@ -1264,7 +1271,7 @@ thead .csv-rowno {
 .tab.active {
   background: var(--ui-bg);
   color: var(--ui-fg);
-  font-weight: 500;
+  font-weight: 700;
 }
 
 .tab.active::after {
@@ -1424,7 +1431,7 @@ thead .csv-rowno {
   background: transparent;
   color: var(--ui-fg-weak);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 700;
   cursor: pointer;
   padding: 6px 10px;
   border-radius: 6px;
@@ -1438,7 +1445,7 @@ thead .csv-rowno {
 
 .settings-title {
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ui-fg);
 }
 
@@ -1492,7 +1499,7 @@ thead .csv-rowno {
 .settings-nav-item.active {
   background: var(--ui-active);
   color: var(--ui-accent);
-  font-weight: 500;
+  font-weight: 700;
 }
 
 .settings-main {
@@ -1510,7 +1517,7 @@ thead .csv-rowno {
 
 .settings-section-title {
   font-size: 20px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ui-fg);
   margin: 0 0 20px;
 }
@@ -1557,7 +1564,7 @@ thead .csv-rowno {
 
 .settings-subhead {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ui-fg-weak);
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -1982,7 +1989,7 @@ thead .csv-rowno {
 
 .gallery-detail-name {
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--ui-fg);
 }
 
@@ -2036,7 +2043,7 @@ thead .csv-rowno {
 .settings-test-status {
   flex-shrink: 0;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   padding: 1px 7px;
   border-radius: 5px;
 }
@@ -2185,7 +2192,7 @@ thead .csv-rowno {
   background: transparent;
   color: var(--ui-fg-faint);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1;
   padding: 3px 4px;
   border-radius: 4px;
