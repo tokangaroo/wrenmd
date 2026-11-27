@@ -1,0 +1,70 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Sparrow",
+  "version": "1.0.9",
+  "identifier": "name.gudong.sparrow",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1430",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Sparrow",
+        "width": 1100,
+        "height": 760,
+        "minWidth": 720,
+        "minHeight": 500,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "**"
+        ]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown", "mdown", "mkd"],
+        "name": "Markdown",
+        "role": "Editor",
+        "rank": "Alternate",
+        "contentTypes": ["net.daringfireball.markdown"]
+      },
+      {
+        "ext": ["txt", "text"],
+        "name": "Plain Text",
+        "role": "Editor",
+        "rank": "Alternate",
+        "contentTypes": ["public.plain-text"]
+      },
+      {
+        "ext": ["csv", "tsv"],
+        "name": "CSV File",
+        "role": "Editor",
+        "rank": "Alternate",
+        "contentTypes": ["public.comma-separated-values-text"]
+      }
+    ]
+  },
+  "mainBinaryName": "Sparrow"
+}

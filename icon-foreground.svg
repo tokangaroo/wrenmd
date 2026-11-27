@@ -1,0 +1,8 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- 仅翅膀，透明底（Android adaptive 前景用）；缩到 82% 留安全区 -->
+  <g transform="translate(256 256) scale(0.82) translate(-256 -256)">
+    <path d="M87 295 Q 165 152 256 256 Q 347 152 425 295"
+          fill="none" stroke="#FFFBF0" stroke-width="44"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
