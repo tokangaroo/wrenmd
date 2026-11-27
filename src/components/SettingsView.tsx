@@ -255,19 +255,17 @@ export default function SettingsView({
   };
 
   return (
-    <div className="settings-view" data-tauri-drag-region>
-      <div className="settings-topbar" data-tauri-drag-region>
-        <button
-          className="settings-back"
-          onClick={onClose}
-          title="返回 (Esc)"
-          aria-label="返回"
-        >
-          ← 返回
-        </button>
-      </div>
+    <div className="settings-view">
       <div className="settings-body">
-        <aside className="settings-side" data-tauri-drag-region>
+        <aside className="settings-side">
+          <button
+            className="settings-back"
+            onClick={onClose}
+            title="返回 (Esc)"
+            aria-label="返回"
+          >
+            ← 返回
+          </button>
           <nav className="settings-nav">
             {NAV.map((n) => (
               <button

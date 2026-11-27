@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { currentMonitor, getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type { DocKind, FileEntry, OpenDoc, Settings } from "./types";
 import { api } from "./lib/tauri";
@@ -23,6 +23,7 @@ import QuickSwitcher from "./components/QuickSwitcher";
 import SearchPanel from "./components/SearchPanel";
 import GoToLine from "./components/GoToLine";
 import ContentWidthPicker from "./components/ContentWidthPicker";
+import appIcon from "../src-tauri/icons/icon.png";
 import { isMac, isWindows, mod, modShift, basename, dirname, toPosix } from "./lib/platform";
 import { languageNameForPath } from "./lib/editorLanguages";
 import "./App.css";
@@ -138,6 +139,11 @@ function blobToBase64(file: File): Promise<string> {
 }
 
 /** 把另存为文档里的麻雀临时图片迁移到目标目录，并把路径改成相对路径 */
+// 窗口标题统一用「完整路径；无路径（未保存）时用文件名」，避免同一文档标题在 name/path 间跳变
+function docTitle(d: OpenDoc | null | undefined): string | null {
+  return d ? (d.path ?? d.name) : null;
+}
+
 async function relocateTempImages(content: string, targetDir: string): Promise<string> {
   const tempDir = await api.getTempDir();
   const prefix = tempDir.endsWith("/") ? tempDir : `${tempDir}/`;
@@ -193,6 +199,9 @@ export default function App() {
   const [dragOver, setDragOver] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
+  // 供关窗拦截读取（避免闭包拿到旧值）
+  const dialogRef = useRef<DialogState>(null);
+  dialogRef.current = dialog;
   const toastTimer = useRef<number | null>(null);
 
   const contentScrollRef = useRef<HTMLDivElement>(null);
@@ -219,6 +228,22 @@ export default function App() {
     if (showGoToLine) setSearchPanel((p) => (p.open ? { ...p, open: false } : p));
   }, [showGoToLine]);
 
+  // 没有打开的文档时，收起浮层，避免覆盖欢迎页
+  useEffect(() => {
+    if (docs.length > 0) return;
+    setSearchPanel((p) => (p.open ? { ...p, open: false } : p));
+    setShowGoToLine(false);
+  }, [docs.length]);
+
+  // 设置页层级低于浮层（1000 < 1500/1800），打开设置时先收起它们
+  useEffect(() => {
+    if (!showSettings) return;
+    setSearchPanel((p) => (p.open ? { ...p, open: false } : p));
+    setShowGoToLine(false);
+    setShowQuickSwitcher(false);
+    setMenu(null);
+  }, [showSettings]);
+
   const docsRef = useRef<OpenDoc[]>([]);
   docsRef.current = docs;
   const activeIdRef = useRef<string | null>(activeId);
@@ -227,8 +252,13 @@ export default function App() {
   const closingRef = useRef(false);
   // 正在逐个询问保存中（期间重复点关闭直接忽略，避免并发弹窗）
   const closeBusyRef = useRef(false);
+  // 关闭文件夹流程中（防连点触发两轮询问）
+  const folderBusyRef = useRef(false);
+  // settings 只由 init / saveSettings 修改，ref 在这两处同步，避免渲染期覆盖未落盘的新值
   const settingsRef = useRef<Settings>(settings);
-  settingsRef.current = settings;
+  // 快捷键处理里需要读到最新的设置页开关
+  const showSettingsRef = useRef(showSettings);
+  showSettingsRef.current = showSettings;
 
   const active = useMemo(() => docs.find((d) => d.id === activeId) ?? null, [docs, activeId]);
   const content = active?.content ?? "";
@@ -262,38 +292,60 @@ export default function App() {
     getCurrentWindow().setTitle(name ? `${name} - WrenMD` : "WrenMD");
   }, []);
 
+  // 设置页打开时窗口标题切换为「设置」，关闭后恢复当前文档
+  useEffect(() => {
+    const d = docsRef.current.find((x) => x.id === activeIdRef.current);
+    setTitle(showSettings ? "设置" : docTitle(d));
+  }, [showSettings, setTitle]);
+
   // 初始化：设置 + 主题（不恢复上次会话）
   useEffect(() => {
     let cancelled = false;
     api.getSettings().then(async (s) => {
       if (cancelled) return;
       setSettings(s);
+      // 同步 ref：后续 saveSettings 以它为合并基准，避免首帧写入丢掉已加载的配置
+      settingsRef.current = s;
       setTheme(s.theme ?? "system");
       // 侧边栏可见性仅主窗口恢复；新窗口（⌘N）完全从零开始，像 VS Code 新窗口
       setSidebarVisible(isMain ? s.sidebarVisible ?? false : false);
       // 会话恢复：仅在设置开启且为主窗口时，还原上次的标签与工作区文件夹
       if (isMain && s.restoreSession) {
-        const paths = (s.openDocs ?? []).filter(Boolean);
+        const paths = [...new Set((s.openDocs ?? []).filter(Boolean))];
         if (paths.length) {
+          const textPaths = paths.filter((p) => {
+            const k = kindFromPath(p);
+            return k === "md" || k === "text";
+          });
+          // 并行读取，单个文件删除/不可读不影响其它标签
+          const texts = await Promise.all(
+            textPaths.map(async (p) => {
+              try {
+                return { path: p, text: await api.readTextFile(p) };
+              } catch {
+                return null;
+              }
+            })
+          );
+          if (cancelled) return;
+          const textMap = new Map(
+            texts.filter((t): t is { path: string; text: string } => Boolean(t)).map((t) => [t.path, t.text])
+          );
           const restored: OpenDoc[] = [];
           for (const p of paths) {
             const k = kindFromPath(p);
             if (k === "md" || k === "text") {
-              try {
-                const text = await api.readTextFile(p);
-                if (cancelled) return;
-                restored.push({
-                  id: p,
-                  path: p,
-                  name: basename(p),
-                  content: text,
-                  dirty: false,
-                  mode: defaultModeFor(p, k, s.defaultOpenMode),
-                  kind: k,
-                });
-              } catch {
-                /* 文件已删除或不可读，跳过 */
-              }
+              const text = textMap.get(p);
+              if (text === undefined) continue; // 文件已删除或不可读，跳过
+              restored.push({
+                id: p,
+                path: p,
+                name: basename(p),
+                content: text,
+                dirty: false,
+                mode: defaultModeFor(p, k, s.defaultOpenMode),
+                kind: k,
+              });
             } else {
               restored.push({
                 id: p,
@@ -313,7 +365,7 @@ export default function App() {
                 ? s.activePath
                 : restored[0].id;
             setActiveId(ap);
-            setTitle(basename(ap));
+            setTitle(ap);
           }
         }
       }
@@ -326,7 +378,38 @@ export default function App() {
           try {
             setRoot(await api.openDirectory(dir));
           } catch {
-            /* 目录已删除或移动，忽略 */
+            showToast("启动文件夹不可用，已跳过");
+          }
+        }
+      }
+      // 恢复上次的窗口尺寸与最大化状态（仅主窗口）
+      if (isMain) {
+        const win = getCurrentWindow();
+        if (s.windowWidth && s.windowHeight) {
+          let w = s.windowWidth;
+          let h = s.windowHeight;
+          // 换过显示器/分辨率时，旧尺寸可能超出屏幕，按当前显示器裁剪
+          try {
+            const mon = await currentMonitor();
+            if (mon) {
+              const scale = mon.scaleFactor || 1;
+              w = Math.min(w, Math.round(mon.size.width / scale));
+              h = Math.min(h, Math.round(mon.size.height / scale));
+            }
+          } catch {
+            /* 拿不到显示器信息，用原始尺寸 */
+          }
+          try {
+            await win.setSize(new LogicalSize(w, h));
+          } catch {
+            /* 尺寸非法，忽略 */
+          }
+        }
+        if (s.windowMaximized) {
+          try {
+            await win.maximize();
+          } catch {
+            /* 忽略 */
           }
         }
       }
@@ -354,12 +437,12 @@ export default function App() {
   }, [activeId, docs.length]);
 
   const saveSettings = useCallback((next: Partial<Settings>) => {
-    setSettings((prev) => {
-      const merged = { ...prev, ...next };
-      // 仅主窗口落盘：多窗口并发全量写同一 config.json 会互相覆盖
-      if (isMain) api.saveSettings(merged);
-      return merged;
-    });
+    // 用 ref 取最新值同步合并：连续调用（如拖动结束 + 尺寸变化）不会互相覆盖
+    const merged = { ...settingsRef.current, ...next };
+    settingsRef.current = merged;
+    setSettings(merged);
+    // 仅主窗口落盘：多窗口并发全量写同一 config.json 会互相覆盖
+    if (isMain) void api.saveSettings(merged);
   }, []);
 
   const setContentWidth = useCallback(
@@ -369,6 +452,58 @@ export default function App() {
     },
     [saveSettings]
   );
+
+  // 记住窗口尺寸：缩放停止后防抖落盘；最大化时只记状态，保留还原后的尺寸
+  useEffect(() => {
+    if (!isMain) return;
+    const win = getCurrentWindow();
+    let timer: number | null = null;
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    // 上一次已落盘的窗口状态，避免相同值时反复写配置
+    let lastMax = settingsRef.current.windowMaximized ?? false;
+    let lastW = settingsRef.current.windowWidth ?? 0;
+    let lastH = settingsRef.current.windowHeight ?? 0;
+    const persist = async () => {
+      try {
+        const maximized = await win.isMaximized();
+        let w = lastW;
+        let h = lastH;
+        if (!maximized) {
+          const scale = await win.scaleFactor();
+          const size = (await win.innerSize()).toLogical(scale);
+          w = Math.round(size.width);
+          h = Math.round(size.height);
+        }
+        if (maximized === lastMax && w === lastW && h === lastH) return;
+        lastMax = maximized;
+        lastW = w;
+        lastH = h;
+        const patch: Partial<Settings> = { windowMaximized: maximized };
+        if (!maximized) {
+          patch.windowWidth = w;
+          patch.windowHeight = h;
+        }
+        saveSettings(patch);
+      } catch {
+        /* 窗口可能正在销毁，忽略 */
+      }
+    };
+    void win
+      .onResized(() => {
+        if (timer) window.clearTimeout(timer);
+        timer = window.setTimeout(() => void persist(), 400);
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+    return () => {
+      disposed = true;
+      if (timer) window.clearTimeout(timer);
+      unlisten?.();
+    };
+  }, [saveSettings]);
 
   // 持久化当前会话（是否在启动时恢复由设置 restoreSession 决定）
   const persistDocs = useCallback(
@@ -541,7 +676,7 @@ export default function App() {
     (id: string) => {
       setActiveId(id);
       const d = docsRef.current.find((x) => x.id === id);
-      setTitle(d?.name ?? null);
+      setTitle(docTitle(d));
       persistDocs(docsRef.current, id);
     },
     [persistDocs, setTitle]
@@ -573,7 +708,7 @@ export default function App() {
         setDocs(nextDocs);
         if (activate) {
           setActiveId(doc.id);
-          setTitle(doc.name);
+          setTitle(docTitle(doc));
         }
         persistDocs(nextDocs, activate ? doc.id : activeIdRef.current);
         addRecent(path);
@@ -623,21 +758,32 @@ export default function App() {
   const renameDoc = useCallback(
     async (doc: OpenDoc) => {
       if (!doc.path) return;
-      const name = (await askPrompt("重命名文件：", { defaultValue: doc.name }))?.trim();
-      if (!name || name === doc.name) return;
+      const input = (await askPrompt("重命名文件：", { defaultValue: doc.name }))?.trim();
+      if (!input) return;
+      // 保留原扩展名：只改名不带后缀时自动补回，避免文件类型丢失
+      const dot = doc.name.lastIndexOf(".");
+      const ext = dot > 0 ? doc.name.slice(dot) : "";
+      // 只有「看起来像扩展名」的结尾才算，避免 "v1.2 笔记" 被误判为已有后缀
+      const hasExt = /\.[A-Za-z0-9]{1,8}$/.test(input);
+      const name = ext && !hasExt ? input + ext : input;
+      if (name === doc.name) return;
       try {
         const nextPath = await api.renamePath(doc.path, name);
         const nextName = basename(nextPath);
-        setDocs((ds) => {
-          const next = ds.map((d) =>
-            d.id === doc.id ? { ...d, id: nextPath, path: nextPath, name: nextName } : d
-          );
-          persistDocs(next, activeIdRef.current === doc.id ? nextPath : activeIdRef.current);
-          return next;
-        });
+        const oldPath = doc.path;
+        const next = docsRef.current.map((d) =>
+          d.id === doc.id ? { ...d, id: nextPath, path: nextPath, name: nextName } : d
+        );
+        setDocs(next);
+        persistDocs(next, activeIdRef.current === doc.id ? nextPath : activeIdRef.current);
         if (activeIdRef.current === doc.id) {
           setActiveId(nextPath);
-          setTitle(nextName);
+          setTitle(nextPath);
+        }
+        // 最近打开记录里的旧路径同步替换，避免点击后找不到文件
+        const recents = settingsRef.current.recentFiles ?? [];
+        if (recents.includes(oldPath)) {
+          saveSettings({ recentFiles: recents.map((p) => (p === oldPath ? nextPath : p)) });
         }
         await refreshTree();
         showToast("已重命名");
@@ -646,17 +792,21 @@ export default function App() {
         showToast("重命名失败");
       }
     },
-    [askPrompt, persistDocs, refreshTree, setTitle, showToast]
+    [askPrompt, persistDocs, refreshTree, saveSettings, setTitle, showToast]
   );
 
-  // 保存指定文档到磁盘（没有路径时先弹保存对话框）；返回是否真的写盘成功
+  // 保存指定文档到磁盘；as=true 强制走「另存为」对话框。返回是否真的写盘成功
   const saveDocToDisk = useCallback(
-    async (doc: OpenDoc): Promise<boolean> => {
-      let target = doc.path;
+    async (doc: OpenDoc, as = false): Promise<boolean> => {
+      if (doc.kind === "image" || doc.kind === "binary") {
+        showToast("该文件类型不支持文本保存");
+        return false;
+      }
+      let target = as ? null : doc.path;
       if (!target) {
         const picked = await saveDialog({
-          title: "保存",
-          defaultPath: `${suggestFileName(doc.content)}.${doc.kind === "text" ? "txt" : "md"}`,
+          title: as ? "另存为" : "保存",
+          defaultPath: doc.path ?? `${suggestFileName(doc.content)}.${doc.kind === "text" ? "txt" : "md"}`,
           filters: [
             { name: "Markdown", extensions: [...MD_EXTS] },
             { name: "纯文本", extensions: TEXT_EXTS },
@@ -665,21 +815,34 @@ export default function App() {
         });
         if (!picked) return false;
         target = picked;
+        if (docsRef.current.some((d) => d.id !== doc.id && d.path === picked)) {
+          showToast("该文件已在其他标签中打开");
+          return false;
+        }
       }
       try {
-        await api.writeTextFile(target, doc.content);
+        const contentToWrite = await relocateTempImages(doc.content, dirname(target));
+        await api.writeTextFile(target, contentToWrite);
         const newId = target;
-        setDocs((ds) =>
-          ds.map((x) =>
-            x.id === doc.id
-              ? { ...x, id: newId, path: newId, name: basename(newId), dirty: false }
-              : x
-          )
+        const next = docsRef.current.map((x) =>
+          x.id === doc.id
+            ? {
+                ...x,
+                id: newId,
+                path: newId,
+                name: basename(newId),
+                content: contentToWrite,
+                dirty: false,
+              }
+            : x
         );
+        setDocs(next);
+        persistDocs(next, activeIdRef.current === doc.id ? newId : activeIdRef.current);
         if (activeIdRef.current === doc.id) {
           setActiveId(newId);
-          setTitle(basename(newId));
+          setTitle(newId);
         }
+        showToast("已保存");
         return true;
       } catch (e) {
         console.error("保存失败", e);
@@ -687,14 +850,14 @@ export default function App() {
         return false;
       }
     },
-    [setTitle, showToast]
+    [persistDocs, setTitle, showToast]
   );
 
   // 批量关闭：统一走这里而不是循环 closeDoc——docsRef 在渲染时才同步，
   // 同一轮事件里连关多个会读到旧列表。dirty 只弹一次确认；anchorId 是用户
   // 操作的那个 tab（可幸存），关闭波及当前激活 tab 时优先落在它上。
   const closeDocs = useCallback(
-    async (ids: string[], anchorId: string, skipDirtyCheck = false) => {
+    async (ids: string[], anchorId: string, skipDirtyCheck = false, keepWindow = false) => {
       if (ids.length === 0) return;
       const targets = docsRef.current.filter((d) => ids.includes(d.id));
       const dirty = targets.filter((d) => d.dirty && d.content.trim().length > 0);
@@ -714,11 +877,11 @@ export default function App() {
         const neighbor = anchor ?? nextDocs[Math.min(anchorIdx, nextDocs.length - 1)];
         nextActive = neighbor?.id ?? null;
         setActiveId(nextActive);
-        setTitle(neighbor?.name ?? null);
+        setTitle(docTitle(neighbor));
       }
       persistDocs(nextDocs, nextActive);
       // 新窗口关掉最后一个文档后不留空壳窗口（VS Code 行为）；main 保留空状态引导页
-      if (nextDocs.length === 0 && !isMain) {
+      if (!keepWindow && nextDocs.length === 0 && !isMain) {
         void getCurrentWindow().close();
       }
     },
@@ -729,64 +892,105 @@ export default function App() {
 
   // 关闭工作区：先处理该文件夹内未保存的文档，再收起文件树并关掉这些标签
   const closeFolder = useCallback(async () => {
-    if (!root) return;
-    const dir = `${toPosix(root.path).replace(/\/+$/, "").toLowerCase()}/`;
-    const affected = docsRef.current.filter(
-      (d) => d.path && toPosix(d.path).toLowerCase().startsWith(dir)
-    );
-
-    for (const d of affected) {
-      if (!d.path || !d.dirty || !d.content.trim()) continue;
-      const save = await askConfirm(
-        `「${d.name}」有未保存的修改，关闭文件夹前要保存吗？`,
-        { confirmText: "保存", cancelText: "不保存" }
+    if (!root || folderBusyRef.current) return;
+    folderBusyRef.current = true;
+    try {
+      const dir = `${toPosix(root.path).replace(/\/+$/, "").toLowerCase()}/`;
+      const affected = docsRef.current.filter(
+        (d) => d.path && toPosix(d.path).toLowerCase().startsWith(dir)
       );
-      if (!save) continue;
-      if (!(await saveDocToDisk(d))) return; // 保存失败或取消 → 中止关闭
-    }
 
-    await closeDocs(
-      affected.map((d) => d.id),
-      activeIdRef.current ?? affected[0]?.id ?? "",
-      true
-    );
-    setRoot(null);
-    saveSettings({ workspaceDir: undefined });
-    showToast("已关闭文件夹");
+      const dirtyDocs = affected.filter((d) => d.path && d.dirty && d.content.trim());
+
+      // 一次确认关闭范围，一次确认是否保存（不再逐个文件弹窗）
+      if (affected.length > 0) {
+        const ok = await askConfirm(
+          `关闭文件夹将同时关闭该目录下的 ${affected.length} 个标签页，是否继续？`,
+          { confirmText: "关闭" }
+        );
+        if (!ok) return;
+      }
+
+      if (dirtyDocs.length > 0) {
+        const saveAll = await askConfirm(
+          dirtyDocs.length === 1
+            ? `「${dirtyDocs[0].name}」有未保存的修改，关闭前要保存吗？`
+            : `${dirtyDocs.length} 个文件有未保存的修改，关闭前要全部保存吗？`,
+          { confirmText: "保存", cancelText: "不保存" }
+        );
+        if (saveAll) {
+          for (const d of dirtyDocs) {
+            if (!(await saveDocToDisk(d))) return; // 保存失败或取消 → 中止关闭
+          }
+        }
+      }
+
+      await closeDocs(
+        affected.map((d) => d.id),
+        activeIdRef.current ?? affected[0]?.id ?? "",
+        true,
+        true
+      );
+      setRoot(null);
+      saveSettings({ workspaceDir: undefined });
+      showToast("已关闭文件夹");
+    } finally {
+      folderBusyRef.current = false;
+    }
   }, [root, askConfirm, closeDocs, saveDocToDisk, saveSettings, showToast]);
 
   // 关窗拦截：启动不再恢复会话，未保存的修改关闭即真正丢失
+  // 用 ref 持有最新处理函数，effect 只订阅一次（StrictMode 下也不会重复注册）
+  const closeHandlerRef = useRef<(event: { preventDefault: () => void }) => Promise<void>>(
+    async () => {}
+  );
+  closeHandlerRef.current = async (event) => {
+    if (closingRef.current) return;
+    const dirty = docsRef.current.filter((d) => d.dirty && d.content.trim().length > 0);
+    if (dirty.length === 0) return; // 没有未保存内容：交给 Tauri 正常销毁
+    event.preventDefault();
+    if (dialogRef.current) {
+      showToast("请先完成当前对话框");
+      return;
+    }
+    if (closeBusyRef.current) return;
+    closeBusyRef.current = true;
+    try {
+      for (const d of dirty) {
+        const save = await askConfirm(
+          `「${d.name}」有未保存的修改，关闭前要保存吗？`,
+          { confirmText: "保存", cancelText: "不保存" }
+        );
+        if (!save) continue;
+        if (!(await saveDocToDisk(d))) return; // 取消保存 → 中止关窗
+      }
+      closingRef.current = true;
+      // destroy 直接销毁，不再触发 close-requested，避免重入与二次确认
+      await getCurrentWindow().destroy();
+    } catch (e) {
+      closingRef.current = false;
+      console.error("关闭窗口失败", e);
+      showToast("关闭失败");
+    } finally {
+      closeBusyRef.current = false;
+    }
+  };
+
   useEffect(() => {
-    const win = getCurrentWindow();
+    let disposed = false;
     let unlisten: (() => void) | undefined;
-    void win
-      .onCloseRequested(async (event) => {
-        if (closingRef.current) return; // 已确认关闭，放行
-        const dirty = docsRef.current.filter((d) => d.dirty && d.content.trim().length > 0);
-        if (dirty.length === 0) return;
-        event.preventDefault();
-        if (closeBusyRef.current) return; // 保存询问进行中，忽略重复关闭
-        closeBusyRef.current = true;
-        try {
-          for (const d of dirty) {
-            const save = await askConfirm(
-              `「${d.name}」有未保存的修改，关闭前要保存吗？`,
-              { confirmText: "保存", cancelText: "不保存" }
-            );
-            if (!save) continue;
-            if (!(await saveDocToDisk(d))) return; // 取消保存 → 中止关窗
-          }
-          closingRef.current = true;
-          void win.close();
-        } finally {
-          closeBusyRef.current = false;
-        }
-      })
+    void getCurrentWindow()
+      .onCloseRequested((event) => closeHandlerRef.current?.(event))
       .then((fn) => {
-        unlisten = fn;
+        // 订阅完成前组件已卸载：立刻退订，避免残留监听
+        if (disposed) fn();
+        else unlisten = fn;
       });
-    return () => unlisten?.();
-  }, [askConfirm, saveDocToDisk]);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   const pickFile = useCallback(async () => {
     const picked = await openDialog({
@@ -850,19 +1054,24 @@ export default function App() {
     const nextDocs = [...docsRef.current, doc];
     setDocs(nextDocs);
     setActiveId(id);
-    setTitle(doc.name);
+    setTitle(docTitle(doc));
     persistDocs(nextDocs, id);
   }, [persistDocs, setTitle]);
 
   const saveAs = useCallback(
     async (title = "另存为") => {
       const oldId = activeIdRef.current;
-      const activeKind = docsRef.current.find((d) => d.id === oldId)?.kind ?? "md";
-      const fallbackExt = activeKind === "text" ? "txt" : "md";
+      const activeDoc = docsRef.current.find((d) => d.id === oldId);
+      if (!activeDoc) return;
+      // 图片/二进制没有文本内容，写盘会把原文件清空
+      if (activeDoc.kind === "image" || activeDoc.kind === "binary") {
+        showToast("该文件类型不支持文本保存");
+        return;
+      }
+      const fallbackExt = activeDoc.kind === "text" ? "txt" : "md";
       const picked = await saveDialog({
         title,
-        defaultPath:
-          currentPathRef.current ?? `${suggestFileName(contentRef.current)}.${fallbackExt}`,
+        defaultPath: activeDoc.path ?? `${suggestFileName(activeDoc.content)}.${fallbackExt}`,
         filters: [
           { name: "Markdown", extensions: [...MD_EXTS] },
           { name: "纯文本", extensions: TEXT_EXTS },
@@ -870,28 +1079,31 @@ export default function App() {
         ],
       });
       if (!picked) return;
+      // 目标已被其他标签打开：继续会产生重复 id（关闭其中一个会连带删掉两个）
+      if (docsRef.current.some((d) => d.id !== activeDoc.id && d.path === picked)) {
+        showToast("该文件已在其他标签中打开");
+        return;
+      }
       try {
         const targetDir = dirname(picked);
-        const contentToWrite = await relocateTempImages(contentRef.current, targetDir);
+        const contentToWrite = await relocateTempImages(activeDoc.content, targetDir);
         await api.writeTextFile(picked, contentToWrite);
-        setDocs((ds) => {
-          const next = ds.map((d) =>
-            d.id === oldId
-              ? {
-                  ...d,
-                  id: picked,
-                  path: picked,
-                  name: basename(picked),
-                  content: contentToWrite,
-                  dirty: false,
-                }
-              : d
-          );
-          persistDocs(next, picked);
-          return next;
-        });
+        const next = docsRef.current.map((d) =>
+          d.id === oldId
+            ? {
+                ...d,
+                id: picked,
+                path: picked,
+                name: basename(picked),
+                content: contentToWrite,
+                dirty: false,
+              }
+            : d
+        );
+        setDocs(next);
+        persistDocs(next, picked);
         setActiveId(picked);
-        setTitle(basename(picked));
+        setTitle(picked);
         showToast("已保存");
       } catch (e) {
         console.error("另存为失败", e);
@@ -901,6 +1113,12 @@ export default function App() {
   );
 
   const saveFile = useCallback(async () => {
+    const activeDoc = docsRef.current.find((d) => d.id === activeIdRef.current);
+    // 图片/二进制没有文本内容，写盘会把原文件清空
+    if (activeDoc && (activeDoc.kind === "image" || activeDoc.kind === "binary")) {
+      showToast("该文件类型不支持文本保存");
+      return;
+    }
     const path = currentPathRef.current;
     if (!path) {
       await saveAs("保存");
@@ -1102,6 +1320,14 @@ export default function App() {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
+      // 设置页打开时只响应 Cmd/Ctrl+, 关闭；其余快捷键作用于被遮挡的文档，直接屏蔽
+      if (showSettingsRef.current) {
+        if (key === ",") {
+          e.preventDefault();
+          setShowSettings(false);
+        }
+        return;
+      }
       if (key === "n") {
         e.preventDefault();
         void api.newWindow();
@@ -1380,6 +1606,23 @@ export default function App() {
     showToast("已复制选中文本");
   };
 
+  // 复制指定文档的路径（供标签右键使用，不改变当前激活标签）
+  const copyDocPath = useCallback(
+    async (doc: OpenDoc) => {
+      if (!doc.path) {
+        showToast("文件尚未保存，暂无路径");
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(doc.path);
+        showToast("已复制文件路径");
+      } catch {
+        showToast("复制失败");
+      }
+    },
+    [showToast]
+  );
+
   const revealInFinder = (path: string | null) => {
     if (!path) return;
     import("@tauri-apps/plugin-opener").then(({ revealItemInDir }) => revealItemInDir(path));
@@ -1464,8 +1707,12 @@ export default function App() {
             if (activeId) void closeDoc(activeId);
           },
         },
-        { label: "保存", kbd: mod() + "S", onClick: saveFile },
-        { label: "另存为", kbd: modShift() + "S", onClick: () => saveAs() },
+        ...(kind === "image" || kind === "binary"
+          ? []
+          : ([
+              { label: "保存", kbd: mod() + "S", onClick: saveFile },
+              { label: "另存为", kbd: modShift() + "S", onClick: () => void saveAs() },
+            ] as MenuItem[])),
         { label: "查找替换", kbd: mod() + "F", onClick: () => {
           const view = editorViewRef.current;
           let q = "";
@@ -1508,11 +1755,16 @@ export default function App() {
         }
       >
         {isMac && <div className="tb-spacer" data-tauri-drag-region />}
+        <img className="tb-app-icon" src={appIcon} alt="" draggable={false} />
         <div className="tb-title">
-          {active ? `${active.path ?? active.name} - WrenMD` : "WrenMD"}
+          {showSettings
+            ? "设置 - WrenMD"
+            : active
+            ? `${active.path ?? active.name} - WrenMD`
+            : "WrenMD"}
         </div>
         <div className="tb-actions">
-          {active && kind !== "image" && kind !== "binary" && (
+          {!showSettings && active && kind !== "image" && kind !== "binary" && (
             <button
               className="tb-toggle"
               title={mode === "read" ? `编辑 (${mod()}E)` : csvToggle ? `表格 (${mod()}E)` : kind === "text" ? `查看 (${mod()}E)` : `预览 (${mod()}E)`}
@@ -1523,17 +1775,21 @@ export default function App() {
               <span>{mode === "read" ? "编辑" : csvToggle ? "表格" : kind === "text" ? "查看" : "预览"}</span>
             </button>
           )}
-          <button
-            className={`tb-icon${sidebarVisible ? " active" : ""}`}
-            title={`侧边栏 (${modShift()}B)`}
-            aria-label="侧边栏"
-            onClick={toggleSidebar}
-          >
-            <Icon name="panel" size={16} />
-          </button>
-          <button className="tb-icon" title="更多" aria-label="更多" onClick={openMoreMenu}>
-            <Icon name="more" size={17} strokeWidth={2.2} />
-          </button>
+          {!showSettings && (
+            <>
+              <button
+                className={`tb-icon${sidebarVisible ? " active" : ""}`}
+                title={`侧边栏 (${modShift()}B)`}
+                aria-label="侧边栏"
+                onClick={toggleSidebar}
+              >
+                <Icon name="panel" size={16} />
+              </button>
+              <button className="tb-icon" title="更多" aria-label="更多" onClick={openMoreMenu}>
+                <Icon name="more" size={17} strokeWidth={2.2} />
+              </button>
+            </>
+          )}
         </div>
         {isWindows && <WindowControls />}
       </div>
@@ -1542,6 +1798,8 @@ export default function App() {
         {sidebarVisible && (
           <Sidebar
             root={root}
+            initialWidth={Math.max(180, settings.sidebarWidth ?? 250)}
+            onWidthCommit={(w) => updateSettings({ sidebarWidth: w })}
             currentPath={currentPath}
             onOpenFile={(p) => void openPath(p)}
             onOpenDir={() => void openFolder()}
@@ -1570,25 +1828,25 @@ export default function App() {
                       // 不让冒泡到 .content 的内容区菜单
                       e.stopPropagation();
                       const idx = docs.findIndex((x) => x.id === d.id);
-                      // 保存/另存为/复制路径都以「当前文档」为准：先切到该标签再执行
-                      const onThisTab = (fn: () => void) => () => {
-                        if (d.id !== activeId) switchDoc(d.id);
-                        window.setTimeout(fn, 0);
-                      };
+                      const isText = d.kind !== "image" && d.kind !== "binary";
                       setMenu({
                         x: e.clientX,
                         y: e.clientY,
                         items: [
-                          { label: "保存", kbd: `${mod()}S`, onClick: onThisTab(() => void saveFile()) },
-                          {
-                            label: "另存为…",
-                            kbd: `${modShift()}S`,
-                            onClick: onThisTab(() => void saveAs()),
-                          },
+                          ...(isText
+                            ? ([
+                                { label: "保存", kbd: `${mod()}S`, onClick: () => void saveDocToDisk(d) },
+                                {
+                                  label: "另存为…",
+                                  kbd: `${modShift()}S`,
+                                  onClick: () => void saveDocToDisk(d, true),
+                                },
+                              ] as MenuItem[])
+                            : []),
                           ...(d.path
                             ? ([
                                 { label: "重命名…", onClick: () => void renameDoc(d) },
-                                { label: "复制路径", onClick: onThisTab(() => void copyPath()) },
+                                { label: "复制路径", onClick: () => void copyDocPath(d) },
                                 { label: "separator", separator: true, onClick: () => {} },
                                 { label: "在文件夹中显示", onClick: () => revealInFinder(d.path) },
                               ] as MenuItem[])

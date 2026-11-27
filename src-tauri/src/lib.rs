@@ -73,6 +73,30 @@ pub struct Settings {
     #[serde(default)]
     new_file_types: Vec<String>,
     #[serde(default)]
+    new_file_type: Option<String>,
+    #[serde(default)]
+    show_recent_files: Option<bool>,
+    #[serde(default)]
+    line_numbers: Option<bool>,
+    #[serde(default)]
+    tab_size: Option<u32>,
+    #[serde(default)]
+    editor_wrap: Option<bool>,
+    #[serde(default)]
+    restore_session: Option<bool>,
+    #[serde(default)]
+    startup_folder: Option<String>,
+    #[serde(default)]
+    startup_folder_path: Option<String>,
+    #[serde(default)]
+    sidebar_width: Option<f64>,
+    #[serde(default)]
+    window_width: Option<f64>,
+    #[serde(default)]
+    window_height: Option<f64>,
+    #[serde(default)]
+    window_maximized: Option<bool>,
+    #[serde(default)]
     image_host: ImageHostConfig,
 }
 

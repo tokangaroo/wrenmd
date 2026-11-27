@@ -61,6 +61,12 @@ export interface Settings {
   startupFolder?: "last" | "fixed" | "none";
   /** startupFolder 为 fixed 时使用的目录 */
   startupFolderPath?: string;
+  /** 侧边栏宽度（px），拖动后记住 */
+  sidebarWidth?: number;
+  /** 主窗口内尺寸与最大化状态（下次启动恢复） */
+  windowWidth?: number;
+  windowHeight?: number;
+  windowMaximized?: boolean;
   /** 打开文件时的默认模式（仅影响 Markdown；纯文本始终默认编辑） */
   defaultOpenMode?: "read" | "edit";
   /** 纯文本视图换行 */

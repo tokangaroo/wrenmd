@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FileEntry } from "../types";
 import { api } from "../lib/tauri";
 import { isMac } from "../lib/platform";
@@ -11,6 +11,9 @@ interface SidebarProps {
   onOpenFile: (path: string) => void;
   onOpenDir: () => void;
   onCloseDir: () => void;
+  /** 初始宽度（来自设置），拖动结束后通过 onWidthCommit 回写 */
+  initialWidth?: number;
+  onWidthCommit?: (width: number) => void;
   onRefresh: () => void;
   onTreeChanged: () => void;
   onReveal: (path: string) => void;
@@ -35,6 +38,8 @@ interface MenuState {
 export default function Sidebar({
   root,
   currentPath,
+  initialWidth,
+  onWidthCommit,
   onOpenFile,
   onOpenDir,
   onCloseDir,
@@ -47,11 +52,20 @@ export default function Sidebar({
 }: SidebarProps) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
-  const [width, setWidth] = useState(250);
+  const [width, setWidth] = useState(initialWidth ?? 250);
+  // 只在「设置异步加载完成」时应用一次初始宽度；用户已开始拖动则不再覆盖
+  const appliedWidthRef = useRef(false);
+
+  useEffect(() => {
+    // 用户尚未拖动过：跟随设置里的值（首次异步加载完成时生效）
+    if (appliedWidthRef.current || !initialWidth) return;
+    setWidth(initialWidth);
+  }, [initialWidth]);
   const resizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
+    appliedWidthRef.current = true; // 用户开始拖动后，不再被设置里的旧值覆盖
     resizeRef.current = { startX: e.clientX, startWidth: width };
     e.currentTarget.setPointerCapture(e.pointerId);
     document.body.classList.add("sidebar-resizing");
@@ -67,6 +81,7 @@ export default function Sidebar({
   const endResize = () => {
     resizeRef.current = null;
     document.body.classList.remove("sidebar-resizing");
+    onWidthCommit?.(width);
   };
 
   const copyPath = (entry: FileEntry) => {
