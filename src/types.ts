@@ -55,6 +55,12 @@ export interface Settings {
   activePath?: string | null;
   /** 上次打开的文件夹路径（重启时恢复左侧文件树） */
   workspaceDir?: string;
+  /** 启动时是否继续上一个会话（恢复上次的标签与文件夹），默认关闭 */
+  restoreSession?: boolean;
+  /** 启动时的文件夹：上次的 / 固定的 / 不打开（默认不打开） */
+  startupFolder?: "last" | "fixed" | "none";
+  /** startupFolder 为 fixed 时使用的目录 */
+  startupFolderPath?: string;
   /** 打开文件时的默认模式（仅影响 Markdown；纯文本始终默认编辑） */
   defaultOpenMode?: "read" | "edit";
   /** 纯文本视图换行 */

@@ -7,10 +7,11 @@ interface Props {
   onClose: () => void;
 }
 
-/** 跳转到指定行：Cmd/Ctrl+L 打开，输入行号回车定位，Esc 关闭。 */
+/** 跳转到指定行：Cmd/Ctrl+L 打开，输入行号回车定位，Esc 或点击外部关闭。 */
 export default function GoToLine({ totalLines, onJump, onClose }: Props) {
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -29,6 +30,18 @@ export default function GoToLine({ totalLines, onJump, onClose }: Props) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
+  // 点击面板外部关闭（延迟绑定，避免打开当次的点击立刻触发）
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (!boxRef.current?.contains(e.target as Node)) onClose();
+    };
+    const timer = window.setTimeout(() => document.addEventListener("mousedown", onDown), 0);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [onClose]);
+
   const jump = () => {
     const n = Number.parseInt(value.trim(), 10);
     if (!Number.isFinite(n) || n < 1) return;
@@ -37,9 +50,9 @@ export default function GoToLine({ totalLines, onJump, onClose }: Props) {
   };
 
   return (
-    <div className="goto-line-mask" onClick={onClose}>
-      <div className="goto-line" onClick={(e) => e.stopPropagation()}>
-        <Icon name="log" size={15} />
+    <div className="goto-line" ref={boxRef}>
+      <div className="goto-line-box">
+        <Icon name="log" size={14} />
         <input
           ref={inputRef}
           value={value}

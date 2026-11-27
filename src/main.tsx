@@ -7,24 +7,25 @@ import "./styles/markdown.css";
 // 平台 class：CSS 按 .platform-windows 分支（标题栏、字体渲染补偿等）
 if (isWindows) {
   document.documentElement.classList.add("platform-windows");
-  // 内置 MiSans（unicode-range 分片，浏览器只按需加载命中的分片）；
-  // Mac 保持系统字体（-apple-system），不注入。
-  for (const href of [
-    "/fonts/misans/MiSans-Regular.min.css",
-    "/fonts/misans/MiSans-Semibold.min.css",
-  ]) {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = href;
-    document.head.appendChild(link);
-  }
 }
 
-// 正文与代码块字体：自带中文，Windows / macOS 一致，不区分平台
-const monoFont = document.createElement("link");
-monoFont.rel = "stylesheet";
-monoFont.href = "/fonts/JetBrainsMapleMono/index.css";
-document.head.appendChild(monoFont);
+// 字体全内置，各只声明 400 / 700 两档，不依赖系统安装的同名字体
+for (const href of [
+  "/fonts/MiSans/index.css",
+  "/fonts/JetBrainsMapleMono/index.css",
+]) {
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = href;
+  document.head.appendChild(link);
+}
+
+// 屏蔽 WebView 默认右键菜单（返回 / 刷新 / 打印 / 检查），输入框保留原生剪贴板菜单
+document.addEventListener("contextmenu", (e) => {
+  const el = e.target as HTMLElement | null;
+  if (el?.closest("input, textarea, [contenteditable='true']")) return;
+  e.preventDefault();
+});
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

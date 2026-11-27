@@ -10,6 +10,7 @@ interface SidebarProps {
   currentPath: string | null;
   onOpenFile: (path: string) => void;
   onOpenDir: () => void;
+  onCloseDir: () => void;
   onRefresh: () => void;
   onTreeChanged: () => void;
   onReveal: (path: string) => void;
@@ -36,6 +37,7 @@ export default function Sidebar({
   currentPath,
   onOpenFile,
   onOpenDir,
+  onCloseDir,
   onRefresh,
   onTreeChanged,
   onReveal,
@@ -150,16 +152,7 @@ export default function Sidebar({
 
   return (
     <div className="sidebar" style={{ width }}>
-      <div className="sidebar-header">
-        <span className="title">{root ? root.name : "未打开文件夹"}</span>
-        <button className="icon-btn" title="打开文件夹" aria-label="打开文件夹" onClick={onOpenDir}>
-          <Icon name="folder" size={15} />
-        </button>
-        <button className="icon-btn" title="刷新" aria-label="刷新" onClick={onRefresh} disabled={!root}>
-          <Icon name="refresh" size={15} />
-        </button>
-      </div>
-      <div className="sidebar-tree">
+      <div className={`sidebar-tree${root ? "" : " empty"}`}>
         {root ? (
           <TreeNode
             entry={root}
@@ -172,8 +165,29 @@ export default function Sidebar({
             onRenameCancel={() => setRenaming(null)}
           />
         ) : (
-          <div className="tree-empty">点击右上按钮或拖拽文件夹到窗口</div>
+          <div className="tree-empty">点击下方按钮或拖拽文件夹到窗口</div>
         )}
+      </div>
+
+      <div className="sidebar-header">
+        <span className="title" title={root?.path ?? ""}>
+          {root ? root.name : "未打开文件夹"}
+        </span>
+        <button className="icon-btn" title="打开文件夹" aria-label="打开文件夹" onClick={onOpenDir}>
+          <Icon name="folder" size={15} />
+        </button>
+        <button className="icon-btn" title="刷新" aria-label="刷新" onClick={onRefresh} disabled={!root}>
+          <Icon name="refresh" size={15} />
+        </button>
+        <button
+          className="icon-btn"
+          title="关闭文件夹"
+          aria-label="关闭文件夹"
+          onClick={onCloseDir}
+          disabled={!root}
+        >
+          <Icon name="close" size={15} />
+        </button>
       </div>
 
       <div
@@ -232,7 +246,7 @@ function TreeNode({
     <div>
       <div
         className={`tree-node${isActive ? " active" : ""}`}
-        style={{ paddingLeft: 6 + depth * 12 }}
+        style={{ paddingLeft: 6 }}
         onClick={handleClick}
         onContextMenu={(e) => onContextMenu(e, entry)}
         title={entry.path}

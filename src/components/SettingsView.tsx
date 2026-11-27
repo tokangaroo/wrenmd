@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { ImageHostConfig, ImageRecord, Settings } from "../types";
 import { api } from "../lib/tauri";
 import { isMac } from "../lib/platform";
@@ -111,6 +112,9 @@ export default function SettingsView({
   const contentWidth: ContentWidth = settings.contentWidth ?? "normal";
   const plainTextWrap = settings.plainTextWrap ?? true;
   const showRecent = settings.showRecentFiles ?? true;
+  const restoreSession = settings.restoreSession ?? false;
+  const startupFolder = settings.startupFolder ?? "none";
+  const startupFolderPath = settings.startupFolderPath ?? "";
   const newFileType: NewType = settings.newFileType ?? "md";
   const menuOn = settings.newFileMenuEnabled ?? false;
   const types: NewType[] = (settings.newFileTypes ?? ["md", "txt"]) as NewType[];
@@ -118,6 +122,12 @@ export default function SettingsView({
   const toggleType = (t: NewType) => {
     const next = types.includes(t) ? types.filter((x) => x !== t) : [...types, t];
     onChange({ newFileTypes: next });
+  };
+
+  const pickStartupFolder = async () => {
+    const picked = await openDialog({ directory: true, title: "选择启动文件夹" });
+    if (!picked || Array.isArray(picked)) return;
+    onChange({ startupFolderPath: picked, startupFolder: "fixed" });
   };
 
   const imageHost: ImageHostConfig = settings.imageHost ?? {
@@ -255,7 +265,6 @@ export default function SettingsView({
         >
           ← 返回
         </button>
-        <span className="settings-title">设置</span>
       </div>
       <div className="settings-body">
         <aside className="settings-side" data-tauri-drag-region>
@@ -276,6 +285,37 @@ export default function SettingsView({
         <main className="settings-main">
         {section === "general" && (
           <Section title="通用">
+            <Row
+              title="启动时"
+              desc="继续上一个会话会恢复上次打开的标签；启动新会话则每次从空白开始（未保存的修改在关闭时仍会提示保存）"
+            >
+              <Segmented<"restore" | "fresh">
+                value={restoreSession ? "restore" : "fresh"}
+                onChange={(v) => onChange({ restoreSession: v === "restore" })}
+                options={[
+                  { value: "restore", label: "继续上一个会话" },
+                  { value: "fresh", label: "启动新会话" },
+                ]}
+              />
+            </Row>
+            <Row title="启动文件夹" desc="启动时左侧文件树自动打开的目录；固定模式使用下方指定的文件夹">
+              <Segmented<"last" | "fixed" | "none">
+                value={startupFolder}
+                onChange={(v) => onChange({ startupFolder: v })}
+                options={[
+                  { value: "last", label: "上次的" },
+                  { value: "fixed", label: "固定" },
+                  { value: "none", label: "不打开" },
+                ]}
+              />
+            </Row>
+            {startupFolder === "fixed" && (
+              <Row title="固定文件夹" desc={startupFolderPath || "尚未选择文件夹"}>
+                <button className="toolbar-btn" onClick={() => void pickStartupFolder()}>
+                  选择文件夹
+                </button>
+              </Row>
+            )}
             <Row title="默认打开模式" desc="打开 Markdown 文件时的初始视图（纯文本文件始终为编辑）">
               <Segmented<OpenMode>
                 value={defaultOpenMode}
@@ -584,7 +624,7 @@ export default function SettingsView({
             </div>
             <div className="settings-row">
               <div className="settings-row-text">
-                <div className="settings-row-title">复制 / 清除</div>
+                <div className="settings-row-title">日志操作</div>
                 <div className="settings-row-desc">复制最近日志发给作者，便于快速定位问题</div>
               </div>
               <div className="settings-row-control" style={{ display: "flex", gap: 8 }}>
@@ -619,8 +659,8 @@ export default function SettingsView({
         {section === "about" && (
           <Section title="关于">
             <div className="about-block">
-              <img className="about-icon" src={appIcon} alt="Sparrow" width={72} height={72} />
-              <div className="about-logo">Sparrow</div>
+              <img className="about-icon" src={appIcon} alt="WrenMD" width={72} height={72} />
+              <div className="about-logo">WrenMD</div>
               <div className="about-version">版本 {version || "…"}</div>
               <div className="about-desc">
                 中文名「麻雀」。轻巧的本地纯文本编辑器，完整支持 Markdown。

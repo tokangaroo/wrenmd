@@ -1,0 +1,17 @@
+/* MiSans · 只声明两档：400 Regular / 700 Bold
+   ttf 内部字重是 330 / 630，这里按 400 / 700 挂载，确保 CSS 只认两档 */
+
+@font-face {
+  font-family: "MiSans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("./MiSans-Regular.ttf") format("truetype");
+}
+@font-face {
+  font-family: "MiSans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: block;
+  src: url("./MiSans-Bold.ttf") format("truetype");
+}

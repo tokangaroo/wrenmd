@@ -6,6 +6,7 @@
 type IconName =
   | "folder"
   | "file"
+  | "save"
   | "chevronRight"
   | "refresh"
   | "book"
@@ -35,6 +36,11 @@ const PATHS: Record<IconName, string[]> = {
     "M2.5 5V4a1 1 0 0 1 1-1h3.5l1.3 1.4",
   ],
   file: ["M4 2.5h5l3 3v8H4z", "M9 2.5v3h3"],
+  save: [
+    "M2.5 3.5a1 1 0 0 1 1-1h6.6l3.4 3.4v6.6a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z",
+    "M5.5 2.5v3h4.2v-3",
+    "M5.5 13.5v-4h5v4",
+  ],
   chevronRight: ["M6.5 3.5 10.5 8 6.5 12.5"],
   refresh: [
     "M14 8a6 6 0 1 1-6-6c1.68 0 3.29 0.67 4.5 1.83L14 5.33",
@@ -76,9 +82,11 @@ interface IconProps {
   name: IconName;
   size?: number;
   className?: string;
+  /** 单独覆盖线宽：点状图标（more）需要更粗才看得清 */
+  strokeWidth?: number;
 }
 
-export default function Icon({ name, size = 16, className }: IconProps) {
+export default function Icon({ name, size = 16, className, strokeWidth = 1.3 }: IconProps) {
   return (
     <svg
       className={className}
@@ -87,7 +95,7 @@ export default function Icon({ name, size = 16, className }: IconProps) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.3}
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
