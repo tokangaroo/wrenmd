@@ -34,6 +34,10 @@
   text-rendering: optimizeLegibility;
 }
 
+.markdown-body.font-sans {
+  font-family: var(--font-sans);
+}
+
 .markdown-body.dark {
   --md-fg: #e7e5e4;
   --md-fg-weak: #a8a29e;

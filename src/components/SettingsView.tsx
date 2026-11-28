@@ -42,6 +42,10 @@ interface Props {
   onClose: () => void;
   onOpenRecent: (path: string) => void;
   onClearRecent: () => void;
+  askConfirm: (
+    message: string,
+    opts?: { danger?: boolean; confirmText?: string; cancelText?: string }
+  ) => Promise<boolean>;
 }
 
 export default function SettingsView({
@@ -50,6 +54,7 @@ export default function SettingsView({
   onClose,
   onOpenRecent,
   onClearRecent,
+  askConfirm,
 }: Props) {
   const [section, setSection] = useState<Section>("general");
   const [testing, setTesting] = useState(false);
@@ -110,6 +115,7 @@ export default function SettingsView({
   const tabSizeValue: TabSize = tabSize === 2 ? "2" : "4";
   const editorWrap = settings.editorWrap ?? true;
   const contentWidth: ContentWidth = settings.contentWidth ?? "normal";
+  const markdownFont: "mono" | "sans" = settings.markdownFont ?? "mono";
   const plainTextWrap = settings.plainTextWrap ?? true;
   const showRecent = settings.showRecentFiles ?? true;
   const restoreSession = settings.restoreSession ?? false;
@@ -242,11 +248,15 @@ export default function SettingsView({
   };
 
   const clearAllLogs = async () => {
-    if (!window.confirm("确定清除全部行为日志？删除后不可恢复。")) return;
+    const ok = await askConfirm("确定清除全部行为日志？删除后不可恢复。", {
+      danger: true,
+      confirmText: "清除",
+    });
+    if (!ok) return;
     setLogBusy(true);
     try {
       await api.clearLogs();
-      flashLog("行为日志已清除", "error");
+      flashLog("行为日志已清除", "success");
     } catch (e) {
       flashLog(String(e), "error");
     } finally {
@@ -308,7 +318,10 @@ export default function SettingsView({
               />
             </Row>
             {startupFolder === "fixed" && (
-              <Row title="固定文件夹" desc={startupFolderPath || "尚未选择文件夹"}>
+              <Row
+                title="固定文件夹"
+                desc={startupFolderPath || "尚未选择文件夹（选择后将在启动时生效）"}
+              >
                 <button className="toolbar-btn" onClick={() => void pickStartupFolder()}>
                   选择文件夹
                 </button>
@@ -349,6 +362,16 @@ export default function SettingsView({
                   { value: "system", label: "跟随系统" },
                   { value: "light", label: "亮色" },
                   { value: "dark", label: "暗色" },
+                ]}
+              />
+            </Row>
+            <Row title="Markdown 阅读字体" desc="切换预览模式正文字体（代码块始终为等宽字体）">
+              <Segmented<"mono" | "sans">
+                value={markdownFont}
+                onChange={(v) => onChange({ markdownFont: v })}
+                options={[
+                  { value: "mono", label: "等宽" },
+                  { value: "sans", label: "无衬线" },
                 ]}
               />
             </Row>
@@ -593,7 +616,7 @@ export default function SettingsView({
 
             <div className="settings-hint">
               支持 Bitiful、Cloudflare R2、七牛、阿里 OSS 等 S3 兼容存储。
-              配置保存在 ~/.sparrow/config.json（本地明文）。
+              配置保存在 ~/.wrenmd/config.json（本地明文）。
             </div>
           </Section>
         )}
@@ -649,7 +672,7 @@ export default function SettingsView({
             )}
             <div className="settings-hint">
               出现问题时，把「复制最近日志」的内容发给作者，可快速定位。日志保存在
-              ~/.sparrow/logs/。
+              ~/.wrenmd/logs/。
             </div>
           </Section>
         )}
@@ -661,9 +684,9 @@ export default function SettingsView({
               <div className="about-logo">WrenMD</div>
               <div className="about-version">版本 {version || "…"}</div>
               <div className="about-desc">
-                中文名「麻雀」。轻巧的本地纯文本编辑器，完整支持 Markdown。
+                基于 Sparrow 开发的轻巧本地纯文本编辑器，完整支持 Markdown。
               </div>
-              <div className="about-author">作者：gudong</div>
+              <div className="about-author">基于 maoruibin/sparrow</div>
             </div>
           </Section>
         )}

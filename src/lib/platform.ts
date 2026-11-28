@@ -42,3 +42,24 @@ export function hasDir(p: string): boolean {
 export function toPosix(p: string): string {
   return p.replace(/\\/g, "/");
 }
+
+/** 路径比较用归一化键：统一分隔符，Windows 下忽略大小写 */
+export function pathKey(p: string): string {
+  const normalized = toPosix(p);
+  return isWindows ? normalized.toLowerCase() : normalized;
+}
+
+/** 判断两个路径是否指向同一位置（Windows 忽略大小写与分隔符差异） */
+export function samePath(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  return pathKey(a) === pathKey(b);
+}
+
+/** 判断文件是否位于指定目录内（正确处理根目录 / 与平台大小写敏感差异） */
+export function isPathInDir(filePath: string, dirPath: string): boolean {
+  const file = pathKey(filePath);
+  const rawDir = pathKey(dirPath);
+  if (!rawDir) return false;
+  const dir = rawDir === "/" ? "/" : `${rawDir.replace(/\/+$/, "")}/`;
+  return file.startsWith(dir);
+}

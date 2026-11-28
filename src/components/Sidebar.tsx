@@ -16,6 +16,8 @@ interface SidebarProps {
   onWidthCommit?: (width: number) => void;
   onRefresh: () => void;
   onTreeChanged: () => void;
+  /** 侧边栏重命名成功后同步已打开的标签页与最近文件 */
+  onPathRenamed?: (oldPath: string, newPath: string) => void;
   onReveal: (path: string) => void;
   askConfirm: (
     message: string,
@@ -45,43 +47,69 @@ export default function Sidebar({
   onCloseDir,
   onRefresh,
   onTreeChanged,
+  onPathRenamed,
   onReveal,
   askConfirm,
   askPrompt,
   onToast,
 }: SidebarProps) {
+  const clampWidth = (w: number) => {
+    const max = Math.max(180, window.innerWidth - 320);
+    return Math.max(180, Math.min(max, Math.round(w)));
+  };
+
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
-  const [width, setWidth] = useState(initialWidth ?? 250);
+  const [width, setWidth] = useState(() => clampWidth(initialWidth ?? 250));
+  const widthRef = useRef(width);
+  widthRef.current = width;
   // 只在「设置异步加载完成」时应用一次初始宽度；用户已开始拖动则不再覆盖
   const appliedWidthRef = useRef(false);
 
   useEffect(() => {
     // 用户尚未拖动过：跟随设置里的值（首次异步加载完成时生效）
     if (appliedWidthRef.current || !initialWidth) return;
-    setWidth(initialWidth);
+    const clamped = clampWidth(initialWidth);
+    widthRef.current = clamped;
+    setWidth(clamped);
   }, [initialWidth]);
+
+  // 窗口缩小时同步约束侧边栏最大宽度，防止把主内容区挤出视野
+  useEffect(() => {
+    const onWinResize = () => {
+      const clamped = clampWidth(widthRef.current);
+      if (clamped !== widthRef.current) {
+        widthRef.current = clamped;
+        setWidth(clamped);
+      }
+    };
+    window.addEventListener("resize", onWinResize);
+    return () => window.removeEventListener("resize", onWinResize);
+  }, []);
+
   const resizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     appliedWidthRef.current = true; // 用户开始拖动后，不再被设置里的旧值覆盖
-    resizeRef.current = { startX: e.clientX, startWidth: width };
+    resizeRef.current = { startX: e.clientX, startWidth: widthRef.current };
     e.currentTarget.setPointerCapture(e.pointerId);
     document.body.classList.add("sidebar-resizing");
   };
 
   const moveResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!resizeRef.current) return;
-    const next = resizeRef.current.startWidth + e.clientX - resizeRef.current.startX;
-    const max = Math.max(180, window.innerWidth - 320);
-    setWidth(Math.max(180, Math.min(max, next)));
+    const next = clampWidth(resizeRef.current.startWidth + e.clientX - resizeRef.current.startX);
+    widthRef.current = next;
+    setWidth(next);
   };
 
   const endResize = () => {
+    if (!resizeRef.current) return;
+    const changed = widthRef.current !== resizeRef.current.startWidth;
     resizeRef.current = null;
     document.body.classList.remove("sidebar-resizing");
-    onWidthCommit?.(width);
+    if (changed) onWidthCommit?.(widthRef.current);
   };
 
   const copyPath = (entry: FileEntry) => {
@@ -93,10 +121,12 @@ export default function Sidebar({
     const name = newName.trim();
     if (!name || name === entry.name) return;
     try {
-      await api.renamePath(entry.path, name);
+      const nextPath = await api.renamePath(entry.path, name);
+      onPathRenamed?.(entry.path, nextPath);
       onTreeChanged();
     } catch (e) {
       console.error("rename failed", e);
+      onToast(`重命名失败：${String(e)}`);
     }
   };
 

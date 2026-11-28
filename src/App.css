@@ -4,10 +4,10 @@
   box-sizing: border-box;
 }
 
-/* 字体栈只留内置的两个族，不回落系统同名字体 */
+/* 内置主字体 + 彩色 Emoji / 通用回退，避免 Emoji 或生僻字符显示异常 */
 :root {
-  --font-sans: "MiSans", sans-serif;
-  --font-mono: "JetBrainsMapleMono", monospace;
+  --font-sans: "MiSans", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  --font-mono: "JetBrainsMapleMono", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", monospace;
   /* 窗口标题栏高度，侧栏底栏与之对齐 */
   --titlebar-h: 38px;
 }
@@ -18,8 +18,8 @@ body,
   height: 100%;
   overflow: hidden;
   font-family: var(--font-sans);
-  /* 禁止合成粗体 / 斜体，避免出现声明之外的字重 */
-  font-synthesis: none;
+  /* 禁止合成粗体，保留斜体合成（MiSans 无独立斜体字重文件） */
+  font-synthesis: style;
 }
 
 .app {
@@ -103,7 +103,7 @@ body.sidebar-resizing {
   transition: background 0.12s ease;
 }
 
-.sidebar-header .icon-btn:hover {
+.sidebar-header .icon-btn:hover:not(:disabled) {
   background: var(--ui-hover);
   color: var(--ui-fg);
 }
@@ -200,9 +200,9 @@ body.sidebar-resizing {
 }
 
 .tree-children {
-  margin-left: 0;
+  margin-left: 12px;
   border-left: 1px solid var(--ui-border);
-  padding-left: 12px;
+  padding-left: 4px;
 }
 
 /* ===== 主内容 ===== */
@@ -235,14 +235,14 @@ body.sidebar-resizing {
 .toolbar-btn.active {
   background: var(--ui-accent);
   border-color: var(--ui-accent);
-  color: #fff;
+  color: var(--ui-bg);
 }
 
-/* 实心变体悬停时保持自身底色，否则会被通用 hover 的浅色底覆盖成白字浅底 */
+/* 实心变体悬停时保持自身底色，否则会被通用 hover 的浅色底覆盖；深色主题下文字随 --ui-bg 保持高对比度 */
 .toolbar-btn.active:hover:not(:disabled) {
   background: var(--ui-accent);
   border-color: var(--ui-accent);
-  color: #fff;
+  color: var(--ui-bg);
   filter: brightness(1.08);
 }
 
@@ -1072,15 +1072,17 @@ thead .csv-rowno {
   color: var(--ui-fg-faint);
 }
 
-/* ===== 窗口标题栏（红绿灯留白 + 左侧标题 + 右侧按钮） ===== */
+/* ===== 窗口标题栏（flex 自适应：红绿灯留白 + 图标 + 标题 + 右侧按钮） ===== */
 .titlebar {
   display: flex;
   align-items: center;
+  gap: 8px;
   height: var(--titlebar-h);
   flex-shrink: 0;
   position: relative;
   border-bottom: 1px solid var(--ui-border);
   background: var(--ui-bg);
+  padding-left: 12px;
 }
 
 .tb-spacer {
@@ -1088,21 +1090,16 @@ thead .csv-rowno {
   flex-shrink: 0;
 }
 
-/* 应用图标：Windows 贴最左；macOS 让开红绿灯 */
 .tb-app-icon {
-  position: absolute;
-  left: 88px;
-  top: 50%;
   width: 16px;
   height: 16px;
-  transform: translateY(-50%);
+  flex-shrink: 0;
   pointer-events: none;
 }
 
 .tb-title {
-  position: absolute;
-  left: 112px;
-  right: 240px;
+  flex: 1;
+  min-width: 0;
   text-align: left;
   font-size: 13px;
   font-weight: 400;
@@ -1111,30 +1108,19 @@ thead .csv-rowno {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 0;
 }
 
 .tb-actions {
-  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 4px;
   padding-right: 10px;
+  flex-shrink: 0;
 }
 
-/* Windows 自绘标题栏：无红绿灯，左侧收窄；右侧窗口控制键由 WindowControls 渲染 */
+/* Windows 自绘标题栏：无红绿灯；右侧窗口控制键由 WindowControls 渲染 */
 .platform-windows .titlebar {
   padding-left: 12px;
-}
-
-.platform-windows .tb-app-icon {
-  left: 12px;
-}
-
-.platform-windows .tb-title {
-  /* 图标 12 + 16 宽 + 8 间距 */
-  left: 36px;
-  right: 300px;
 }
 
 /* ===== Windows 窗口控制按钮（最小化/最大化/关闭） ===== */

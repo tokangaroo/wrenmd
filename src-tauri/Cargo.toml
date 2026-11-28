@@ -1,12 +1,12 @@
 [package]
-name = "sparrow"
+name = "wrenmd"
 version = "1.0.9"
 description = "WrenMD：轻巧的本地 Markdown 阅读器与编辑器"
-authors = ["gudong"]
+authors = ["tokangaroo", "gudong"]
 edition = "2021"
 
 [lib]
-name = "sparrow_lib"
+name = "wrenmd_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

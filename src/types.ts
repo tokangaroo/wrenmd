@@ -79,6 +79,8 @@ export interface Settings {
   editorWrap?: boolean;
   /** 内容区宽度模式：compact 紧凑、normal 正常、wide 宽屏 */
   contentWidth?: "compact" | "normal" | "wide";
+  /** Markdown 阅读正文使用等宽还是无衬线字体（默认 mono） */
+  markdownFont?: "mono" | "sans";
   /** 新建文件默认类型 */
   newFileType?: "md" | "txt";
   /** Finder 右键「新建文件」总开关（阶段 C 接通） */

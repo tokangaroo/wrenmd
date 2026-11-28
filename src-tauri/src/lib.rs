@@ -12,8 +12,10 @@ use s3::region::Region;
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuItem, Submenu};
 
-pub(crate) const SETTINGS_DIR: &str = ".sparrow";
+pub(crate) const SETTINGS_DIR: &str = ".wrenmd";
 const SETTINGS_FILE: &str = "config.json";
+/// 串行化设置落盘，防止并发写破坏 config.json
+static SETTINGS_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// 记录 Result 型 command（旁路，不影响业务）：自动计时 + 拆 Ok/Err，原值返回。
 #[macro_export]
@@ -55,9 +57,11 @@ pub struct FileEntry {
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
+    #[serde(default)]
     recent_files: Vec<String>,
     theme: Option<String>,
     sidebar_visible: Option<bool>,
+    #[serde(default)]
     open_docs: Vec<String>,
     active_path: Option<String>,
     #[serde(default)]
@@ -68,6 +72,8 @@ pub struct Settings {
     plain_text_wrap: Option<bool>,
     #[serde(default)]
     content_width: Option<String>,
+    #[serde(default)]
+    markdown_font: Option<String>,
     #[serde(default)]
     new_file_menu_enabled: Option<bool>,
     #[serde(default)]
@@ -152,39 +158,40 @@ fn settings_path() -> PathBuf {
     home_dir().join(SETTINGS_DIR).join(SETTINGS_FILE)
 }
 
-/// 旧版（MdLite 时代）数据迁移：~/.mdlite → ~/.sparrow（config.json / images.json）。
-/// 仅当目标不存在且旧文件存在时拷贝，幂等；启动时调用一次。
-/// 改名（MdLite → 麻雀 Sparrow）曾导致用户配置"丢失"（图床配置遗留在旧目录），这里补上迁移。
+/// 旧版数据迁移：~/.sparrow / ~/.mdlite → ~/.wrenmd（config.json / images.json）。
+/// 优先从 .sparrow 迁移，其次 .mdlite；仅当目标不存在且旧文件存在时拷贝，幂等；启动时调用一次。
 fn migrate_legacy_data() {
-    let old_dir = home_dir().join(".mdlite");
-    if !old_dir.is_dir() {
-        return;
-    }
     let new_dir = home_dir().join(SETTINGS_DIR);
-    let mut migrated: Vec<&str> = Vec::new();
-    for name in [SETTINGS_FILE, "images.json"] {
-        let from = old_dir.join(name);
-        let to = new_dir.join(name);
-        if !from.is_file() || to.exists() {
+    for legacy_name in [".sparrow", ".mdlite"] {
+        let old_dir = home_dir().join(legacy_name);
+        if !old_dir.is_dir() {
             continue;
         }
-        let copied = fs::create_dir_all(&new_dir)
-            .map_err(|e| e.to_string())
-            .and_then(|_| fs::copy(&from, &to).map(|_| ()).map_err(|e| e.to_string()));
-        match copied {
-            Ok(()) => migrated.push(name),
-            Err(e) => eprintln!("[migrate] 迁移 {name} 失败: {e}"),
+        let mut migrated: Vec<&str> = Vec::new();
+        for name in [SETTINGS_FILE, "images.json"] {
+            let from = old_dir.join(name);
+            let to = new_dir.join(name);
+            if !from.is_file() || to.exists() {
+                continue;
+            }
+            let copied = fs::create_dir_all(&new_dir)
+                .map_err(|e| e.to_string())
+                .and_then(|_| fs::copy(&from, &to).map(|_| ()).map_err(|e| e.to_string()));
+            match copied {
+                Ok(()) => migrated.push(name),
+                Err(e) => eprintln!("[migrate] 迁移 {name} 失败: {e}"),
+            }
         }
-    }
-    if !migrated.is_empty() {
-        logger::record(
-            "app.migrate",
-            None,
-            serde_json::json!({ "from": ".mdlite", "items": migrated }),
-            serde_json::Value::Null,
-            None,
-            0,
-        );
+        if !migrated.is_empty() {
+            logger::record(
+                "app.migrate",
+                None,
+                serde_json::json!({ "from": legacy_name, "items": migrated }),
+                serde_json::Value::Null,
+                None,
+                0,
+            );
+        }
     }
 }
 
@@ -200,10 +207,18 @@ fn get_settings() -> Settings {
 }
 
 fn do_save_settings(settings: Settings) -> Result<(), String> {
-    let dir = settings_path().parent().unwrap().to_path_buf();
+    let _guard = SETTINGS_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+    let target = settings_path();
+    let dir = target.parent().unwrap().to_path_buf();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-    fs::write(settings_path(), text).map_err(|e| e.to_string())
+    // 原子写入：先落临时文件再 rename，避免并发/异常断电写坏 JSON
+    let tmp = target.with_extension("json.tmp");
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &target).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        e.to_string()
+    })
 }
 
 #[tauri::command]
@@ -342,9 +357,27 @@ fn create_directory(parent: String, name: String) -> Result<String, String> {
 }
 
 fn do_rename_path(path: &str, new_name: &str) -> Result<String, String> {
+    let trimmed = new_name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return Err("文件名不能包含路径分隔符或非法名称".to_string());
+    }
     let old = PathBuf::from(path);
     let parent = old.parent().ok_or("无法获取父目录")?;
-    let new_path = parent.join(new_name);
+    let new_path = parent.join(trimmed);
+    if old == new_path {
+        return Ok(new_path.to_string_lossy().to_string());
+    }
+    // 防止 POSIX 下 fs::rename 静默覆盖已有文件；允许 Windows 仅改大小写
+    let case_only_rename = cfg!(target_os = "windows")
+        && old.to_string_lossy().to_lowercase() == new_path.to_string_lossy().to_lowercase();
+    if new_path.exists() && !case_only_rename {
+        return Err(format!("目标已存在: {trimmed}"));
+    }
     fs::rename(&old, &new_path).map_err(|e| e.to_string())?;
     Ok(new_path.to_string_lossy().to_string())
 }
@@ -419,13 +452,13 @@ fn is_likely_binary(path: String) -> bool {
     }
 }
 
-fn sparrow_temp_dir() -> PathBuf {
-    std::env::temp_dir().join("sparrow")
+fn wrenmd_temp_dir() -> PathBuf {
+    std::env::temp_dir().join("wrenmd")
 }
 
 #[tauri::command]
 fn get_temp_dir() -> String {
-    sparrow_temp_dir().to_string_lossy().to_string()
+    wrenmd_temp_dir().to_string_lossy().to_string()
 }
 
 /// 写入二进制文件（图片等），数据以标准 base64 传输，自动创建父目录。
@@ -743,7 +776,7 @@ fn spawn_window(app: &tauri::AppHandle) -> Result<String, String> {
     let label = format!("win-{}", max + 1);
 
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
-        .title("Sparrow")
+        .title("WrenMD")
         .inner_size(1100.0, 760.0)
         .min_inner_size(720.0, 500.0);
 
@@ -751,6 +784,9 @@ fn spawn_window(app: &tauri::AppHandle) -> Result<String, String> {
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
+
+    #[cfg(target_os = "windows")]
+    let builder = builder.decorations(false);
 
     builder.build().map_err(|e| e.to_string())?;
     Ok(label)
@@ -829,7 +865,7 @@ fn quick_action_script(kind: &str) -> String {
             end if
         end tell
     end try
-    do shell script "open -n -b name.gudong.sparrow --args --new {kind} --dir " & quoted form of theFolder
+    do shell script "open -n -b com.tokangaroo.wrenmd --args --new {kind} --dir " & quoted form of theFolder
     return input
 end run"#
     )
@@ -841,7 +877,7 @@ end run"#
 fn write_workflow(label: &str, menu: &str, script: &str) -> Result<(), String> {
     let dir = services_dir()?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let contents = dir.join(format!("Sparrow-{label}.workflow")).join("Contents");
+    let contents = dir.join(format!("WrenMD-{label}.workflow")).join("Contents");
     fs::create_dir_all(&contents).map_err(|e| e.to_string())?;
 
     let info_plist = format!(
@@ -931,7 +967,7 @@ fn refresh_services() {
 fn uninstall_services_impl() -> Result<(), String> {
     let dir = services_dir()?;
     for label in ["Markdown", "Text"] {
-        let p = dir.join(format!("Sparrow-{label}.workflow"));
+        let p = dir.join(format!("WrenMD-{label}.workflow"));
         if p.exists() {
             fs::remove_dir_all(&p).map_err(|e| e.to_string())?;
         }
@@ -946,10 +982,10 @@ fn install_new_file_services(types: Vec<String>) -> Result<(), String> {
     uninstall_services_impl()?;
     let mut entries: Vec<(&str, &str, &str)> = Vec::new(); // (label, menu, kind)
     if types.iter().any(|t| t == "md") {
-        entries.push(("Markdown", "Sparrow：新建 Markdown", "md"));
+        entries.push(("Markdown", "WrenMD：新建 Markdown", "md"));
     }
     if types.iter().any(|t| t == "txt") {
-        entries.push(("Text", "Sparrow：新建文本文件", "txt"));
+        entries.push(("Text", "WrenMD：新建文本文件", "txt"));
     }
     for (label, menu, kind) in entries {
         write_workflow(label, menu, &quick_action_script(kind))?;
