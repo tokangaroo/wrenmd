@@ -11,11 +11,14 @@ import {
 import Icon from "./Icon";
 
 interface Props {
-  /** 编辑模式下的 CodeMirror 视图 */
+  /** CodeMirror 视图（编辑模式及只读代码预览模式） */
   viewRef: { current: EditorView | null };
-  /** 预览模式容器（markdown 渲染层或纯文本 pre） */
+  /** DOM 预览模式容器（markdown 渲染层或纯文本 pre） */
   previewRef: { current: HTMLElement | null };
+  /** 是否为只读模式（禁用替换） */
   isRead: boolean;
+  /** 是否由 CodeMirror 承接查找（编辑模式与只读代码高亮预览均为 true） */
+  useEditor?: boolean;
   /** 当前文档内容（内容变化时刷新计数与高亮） */
   content: string;
   initialQuery: string;
@@ -24,12 +27,13 @@ interface Props {
   onClose: () => void;
 }
 
-/** 页内查找/替换：编辑模式驱动 CodeMirror search 扩展，
- *  预览模式遍历文本节点包 <mark> 高亮并滚动定位（替换仅编辑模式可用）。 */
+/** 页内查找/替换：CodeMirror 视图（含只读代码预览）驱动 CM search 扩展，
+ *  DOM 预览视图遍历文本节点包 <mark> 高亮并滚动定位（替换仅编辑模式可用）。 */
 export default function SearchPanel({
   viewRef,
   previewRef,
   isRead,
+  useEditor = !isRead,
   content,
   initialQuery,
   initialFocus,
@@ -174,13 +178,13 @@ export default function SearchPanel({
     setCount((c) => ({ ...c, current: safe + 1 }));
   };
 
-  // 查询变化 → 防抖同步（编辑：CM query + 计数；预览：DOM 高亮）
+  // 查询变化 → 防抖同步（CodeMirror：CM query + 计数；DOM 预览：mark 高亮）
   useEffect(() => {
     const t = setTimeout(() => {
       const jumpKey = `${query}|${caseSensitive}|${wholeWord}|${regexp}`;
       const shouldJump = lastJumpKeyRef.current !== jumpKey;
       lastJumpKeyRef.current = jumpKey;
-      if (isRead) {
+      if (!useEditor) {
         applyRead();
         // 关键词变化时跳到第一个命中(居中滚动)
         if (shouldJump && marksRef.current.length) paintRead(0);
@@ -198,13 +202,13 @@ export default function SearchPanel({
     }, 150);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, caseSensitive, wholeWord, regexp, replaceText, content, isRead]);
+  }, [query, caseSensitive, wholeWord, regexp, replaceText, content, isRead, useEditor]);
 
-  // 卸载：清高亮（编辑清 CM query；预览 unwrap mark）
+  // 卸载：清高亮（CM 清 query；DOM 预览 unwrap mark）
   useEffect(
     () => () => {
       const v = viewRef.current;
-      if (v && !isRead) v.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: "" })) });
+      if (v) v.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: "" })) });
       clearReadMarks();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -219,7 +223,7 @@ export default function SearchPanel({
   }, []);
 
   const next = () => {
-    if (isRead) {
+    if (!useEditor) {
       paintRead(curIdxRef.current + 1);
       return;
     }
@@ -231,7 +235,7 @@ export default function SearchPanel({
   };
 
   const prev = () => {
-    if (isRead) {
+    if (!useEditor) {
       paintRead(curIdxRef.current - 1);
       return;
     }

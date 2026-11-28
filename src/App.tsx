@@ -223,6 +223,8 @@ export default function App() {
   // 纯文本预览的 <pre>(页内查找在预览模式的高亮容器)
   const plainViewRef = useRef<HTMLPreElement>(null);
   const savedContentRef = useRef<Record<string, string>>({});
+  // 正在异步读取中的文件路径（防止双击侧栏等并发调用打开重复 id 标签）
+  const openingPathsRef = useRef<Map<string, Promise<void>>>(new Map());
   // 页内查找替换面板:seq 变化时重挂(重新预填/聚焦)
   const [searchPanel, setSearchPanel] = useState<{
     open: boolean;
@@ -462,13 +464,13 @@ export default function App() {
             docsRef.current = merged;
             setDocs(merged);
             if (!activeIdRef.current) {
-              const ap =
+              const activeDoc =
                 effective.activePath && restored.some((d) => samePath(d.path, effective.activePath))
-                  ? restored.find((d) => samePath(d.path, effective.activePath))!.id
-                  : restored[0].id;
-              activeIdRef.current = ap;
-              setActiveId(ap);
-              setTitle(ap);
+                  ? restored.find((d) => samePath(d.path, effective.activePath))!
+                  : restored[0];
+              activeIdRef.current = activeDoc.id;
+              setActiveId(activeDoc.id);
+              setTitle(docTitle(activeDoc));
             }
           }
         }
@@ -550,7 +552,7 @@ export default function App() {
   }, [resolvedTheme]);
 
   useEffect(() => {
-    const quoteFont = (name: string) => `"${name.replace(/"/g, '\\"')}"`;
+    const quoteFont = (name: string) => `"${name.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
     const root = document.documentElement.style;
     const sansBase = '"MiSans", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
     const monoBase = '"JetBrainsMapleMono", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", monospace';
@@ -880,6 +882,11 @@ export default function App() {
   // 打开单个文件 → 开 Tab（已开则切换；preview=true 时复用唯一未修改的预览标签，与 VS Code 一致）
   const openPath = useCallback(
     async (path: string, activate = true, preview = false) => {
+      const openKey = isWindows ? path.toLowerCase() : path;
+      const inFlight = openingPathsRef.current.get(openKey);
+      if (inFlight) {
+        await inFlight;
+      }
       const existing = docsRef.current.find((d) => samePath(d.path, path));
       if (existing) {
         if (!preview && existing.preview) {
@@ -893,40 +900,67 @@ export default function App() {
         if (activate) switchDoc(existing.id);
         return;
       }
-      try {
-        const k = kindFromPath(path);
-        // 图片按扩展名直接展示（本身是二进制，不走文本链路）；其余二进制开占位页
-        const isBinary = k !== "image" && (await api.isLikelyBinary(path));
-        const text = isBinary ? "" : k === "image" ? "" : await api.readTextFile(path);
-        const doc: OpenDoc = {
-          id: path,
-          path,
-          name: basename(path),
-          content: text,
-          dirty: false,
-          mode: defaultModeFor(path, isBinary ? "binary" : k, settingsRef.current.defaultOpenMode),
-          kind: isBinary ? "binary" : k,
-          ...(preview ? { preview: true } : {}),
-        };
-        const previewIdx = preview
-          ? docsRef.current.findIndex((d) => d.preview && !d.dirty)
-          : -1;
-        const nextDocs =
-          previewIdx >= 0
-            ? docsRef.current.map((d, i) => (i === previewIdx ? doc : d))
-            : [...docsRef.current, doc];
-        docsRef.current = nextDocs;
-        setDocs(nextDocs);
-        if (activate) {
-          activeIdRef.current = doc.id;
-          setActiveId(doc.id);
-          setTitle(docTitle(doc));
+      const task = (async () => {
+        try {
+          const k = kindFromPath(path);
+          // 图片按扩展名直接展示（本身是二进制，不走文本链路）；其余二进制开占位页
+          const isBinary = k !== "image" && (await api.isLikelyBinary(path));
+          const text = isBinary ? "" : k === "image" ? "" : await api.readTextFile(path);
+          // 读盘期间若已被其他路径打开，直接复用并按需固定/激活，杜绝重复 id 标签
+          const raced = docsRef.current.find((d) => samePath(d.path, path));
+          if (raced) {
+            if (!preview && raced.preview) {
+              const next = docsRef.current.map((d) =>
+                d.id === raced.id ? { ...d, preview: false } : d
+              );
+              docsRef.current = next;
+              setDocs(next);
+              persistDocs(next, activate ? raced.id : activeIdRef.current);
+            }
+            if (activate) switchDoc(raced.id);
+            return;
+          }
+          const doc: OpenDoc = {
+            id: path,
+            path,
+            name: basename(path),
+            content: text,
+            dirty: false,
+            mode: defaultModeFor(path, isBinary ? "binary" : k, settingsRef.current.defaultOpenMode),
+            kind: isBinary ? "binary" : k,
+            ...(preview ? { preview: true } : {}),
+          };
+          const previewIdx = preview
+            ? docsRef.current.findIndex((d) => d.preview && !d.dirty)
+            : -1;
+          if (previewIdx >= 0) {
+            delete savedContentRef.current[docsRef.current[previewIdx].id];
+          }
+          const nextDocs =
+            previewIdx >= 0
+              ? docsRef.current.map((d, i) => (i === previewIdx ? doc : d))
+              : [...docsRef.current, doc];
+          docsRef.current = nextDocs;
+          setDocs(nextDocs);
+          if (activate) {
+            activeIdRef.current = doc.id;
+            setActiveId(doc.id);
+            setTitle(docTitle(doc));
+          }
+          persistDocs(nextDocs, activate ? doc.id : activeIdRef.current);
+          addRecent(path);
+        } catch (e) {
+          console.error("打开失败", e);
+          showToast("打开失败：无法读取该文件");
         }
-        persistDocs(nextDocs, activate ? doc.id : activeIdRef.current);
-        addRecent(path);
-      } catch (e) {
-        console.error("打开失败", e);
-        showToast("打开失败：无法读取该文件");
+      })();
+      openingPathsRef.current.set(openKey, task);
+      try {
+        await task;
+      } finally {
+        if (openingPathsRef.current.get(openKey) === task) {
+          openingPathsRef.current.delete(openKey);
+        }
       }
     },
     [switchDoc, persistDocs, setTitle, addRecent, showToast]
@@ -987,6 +1021,10 @@ export default function App() {
         changed = true;
         const nextName = basename(mapped);
         const nextKind = kindFromPath(mapped);
+        if (d.id !== mapped && Object.prototype.hasOwnProperty.call(savedContentRef.current, d.id)) {
+          savedContentRef.current[mapped] = savedContentRef.current[d.id];
+          delete savedContentRef.current[d.id];
+        }
         if (activeIdRef.current === d.id) {
           activeRenamed = true;
           nextActive = mapped;
@@ -1006,7 +1044,7 @@ export default function App() {
         if (activeRenamed && nextActive) {
           activeIdRef.current = nextActive;
           setActiveId(nextActive);
-          setTitle(nextActive);
+          setTitle(basename(nextActive));
         }
         persistDocs(nextDocs, nextActive);
       }
@@ -1117,7 +1155,11 @@ export default function App() {
         const nextKind = kindFromPath(newId);
         // 写盘期间该标签可能已被关闭，先确认仍存在
         const stillExists = docsRef.current.some((x) => x.id === docId);
+        if (docId !== newId) {
+          delete savedContentRef.current[docId];
+        }
         if (stillExists) {
+          savedContentRef.current[newId] = contentToWrite;
           const next = docsRef.current.map((x) =>
             x.id === docId
               ? {
@@ -1138,7 +1180,7 @@ export default function App() {
           if (activeIdRef.current === docId) {
             activeIdRef.current = newId;
             setActiveId(newId);
-            setTitle(newId);
+            setTitle(basename(newId));
           }
           persistDocs(next, nextActive);
         }
@@ -1164,6 +1206,7 @@ export default function App() {
     async (ids: string[], anchorId: string, skipDirtyCheck = false, keepWindow = false) => {
       if (ids.length === 0) return;
       let idsToClose = [...ids];
+      let resolvedAnchorId = anchorId;
       const targets = docsRef.current.filter((d) => idsToClose.includes(d.id));
       const dirty = targets.filter(isUnsavedDirty);
       if (!skipDirtyCheck && dirty.length > 0) {
@@ -1177,22 +1220,27 @@ export default function App() {
           for (const d of dirty) {
             const idx = docsRef.current.findIndex((x) => x.id === d.id);
             if (!(await saveDocToDisk(d.id))) return;
-            // 若是新建文档首次保存，id 会从 untitled-* 变为文件路径，同步替换待关闭 id
+            // 若是新建文档首次保存，id 会从 untitled-* 变为文件路径，同步替换待关闭 id 与 anchorId
             const savedId = idx >= 0 ? docsRef.current[idx]?.id : undefined;
             if (savedId && savedId !== d.id) {
               idsToClose = idsToClose.map((x) => (x === d.id ? savedId : x));
+              if (resolvedAnchorId === d.id) resolvedAnchorId = savedId;
             }
           }
         }
       }
-      const anchorIdx = docsRef.current.findIndex((d) => d.id === anchorId);
+      const anchorIdx = docsRef.current.findIndex((d) => d.id === resolvedAnchorId);
       const nextDocs = docsRef.current.filter((d) => !idsToClose.includes(d.id));
+      for (const closedId of idsToClose) {
+        delete savedContentRef.current[closedId];
+      }
       docsRef.current = nextDocs;
       setDocs(nextDocs);
       let nextActive = activeIdRef.current;
       if (nextActive && idsToClose.includes(nextActive)) {
-        const anchor = nextDocs.find((d) => d.id === anchorId);
-        const neighbor = anchor ?? nextDocs[Math.min(anchorIdx, nextDocs.length - 1)];
+        const anchor = nextDocs.find((d) => d.id === resolvedAnchorId);
+        const fallbackIdx = anchorIdx >= 0 ? Math.min(anchorIdx, nextDocs.length - 1) : nextDocs.length - 1;
+        const neighbor = anchor ?? (fallbackIdx >= 0 ? nextDocs[fallbackIdx] : undefined);
         nextActive = neighbor?.id ?? null;
         activeIdRef.current = nextActive;
         setActiveId(nextActive);
@@ -1701,26 +1749,32 @@ export default function App() {
     }
   }, [showToast]);
 
-  const copyLineAddress = useCallback(async () => {
-    const path = currentPathRef.current;
-    if (!path) {
-      showToast("请先保存文件");
-      return;
-    }
-    const view = editorViewRef.current;
-    if (!view) return;
-    const { from, to } = view.state.selection.main;
-    const startLine = view.state.doc.lineAt(from).number;
-    const endLine = view.state.doc.lineAt(to).number;
-    const address =
-      startLine === endLine ? `${path}:${startLine}` : `${path}:${startLine}-${endLine}`;
-    try {
-      await navigator.clipboard.writeText(address);
-      showToast("已复制行地址");
-    } catch {
-      showToast("复制失败");
-    }
-  }, [showToast]);
+  const copyLineAddress = useCallback(
+    async (fallbackLine?: number | null) => {
+      const path = currentPathRef.current;
+      if (!path) {
+        showToast("请先保存文件");
+        return;
+      }
+      const view = editorViewRef.current;
+      if (!view) return;
+      const { from, to } = view.state.selection.main;
+      const hasSel = from !== to;
+      const startLine = hasSel
+        ? view.state.doc.lineAt(from).number
+        : (fallbackLine ?? view.state.doc.lineAt(from).number);
+      const endLine = hasSel ? view.state.doc.lineAt(to).number : startLine;
+      const address =
+        startLine === endLine ? `${path}:${startLine}` : `${path}:${startLine}-${endLine}`;
+      try {
+        await navigator.clipboard.writeText(address);
+        showToast("已复制行地址");
+      } catch {
+        showToast("复制失败");
+      }
+    },
+    [showToast]
+  );
 
   const copyPath = useCallback(async () => {
     const path = currentPathRef.current;
@@ -1768,7 +1822,35 @@ export default function App() {
           { label: "复制", onClick: copyFromEditor },
           { label: "粘贴", onClick: pasteIntoEditor },
           { label: "separator", separator: true, onClick: () => {} },
-          { label: "复制所在行地址", onClick: copyLineAddress },
+          { label: "复制所在行地址", onClick: () => void copyLineAddress() },
+          {
+            label: "在文件夹中显示",
+            onClick: () => {
+              const p = currentPathRef.current;
+              if (!p) {
+                showToast("文件尚未保存，暂无路径");
+                return;
+              }
+              revealInFinder(p);
+            },
+          },
+        ],
+      });
+      return;
+    }
+
+    // 只读代码预览（CodeMirror 渲染）：用编辑器的选区/点击坐标解析精确行号
+    if (kind === "text" && !csvView && editorLanguage !== "text") {
+      const view = editorViewRef.current;
+      const pos = view?.posAtCoords({ x: e.clientX, y: e.clientY }) ?? null;
+      const clickedLine = pos !== null && view ? view.state.doc.lineAt(pos).number : null;
+      setMenu({
+        x: e.clientX,
+        y: e.clientY,
+        items: [
+          { label: "复制", onClick: copyFromEditor },
+          { label: "separator", separator: true, onClick: () => {} },
+          { label: "复制所在行地址", onClick: () => void copyLineAddress(clickedLine) },
           {
             label: "在文件夹中显示",
             onClick: () => {
@@ -2028,9 +2110,9 @@ export default function App() {
     const words = t.split(/\s+/).filter(Boolean).length;
     return cjk + words;
   }, [content]);
-  const totalLines = showGoToLine
-    ? (editorViewRef.current?.state.doc.lines ?? countLines(content))
-    : 0;
+  const totalLines = useMemo(() => countLines(content), [content]);
+  const isCodeMirrorView =
+    mode === "edit" || (kind === "text" && !csvView && editorLanguage !== "text");
 
   return (
     <div className={`app${dragOver ? " dragging" : ""}`}>
@@ -2331,6 +2413,7 @@ export default function App() {
                 viewRef={editorViewRef}
                 previewRef={mode === "read" && kind === "text" ? plainViewRef : mdRef}
                 isRead={mode === "read"}
+                useEditor={isCodeMirrorView}
                 content={content}
                 initialQuery={searchPanel.query}
                 initialFocus={searchPanel.replace ? "replace" : "find"}

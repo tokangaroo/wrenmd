@@ -662,6 +662,8 @@ thead .csv-rowno {
 }
 
 .edit-container .cm-content {
+  position: relative;
+  z-index: 1;
   width: 100%;
   max-width: var(--content-max-normal, 900px);
   margin-right: auto;
@@ -671,12 +673,12 @@ thead .csv-rowno {
 }
 
 .edit-container .cm-selectionLayer {
-  z-index: 2 !important;
+  z-index: 0 !important;
   pointer-events: none;
 }
 
 .edit-container .cm-cursorLayer {
-  z-index: 3 !important;
+  z-index: 2 !important;
   pointer-events: none;
 }
 
@@ -770,7 +772,8 @@ thead .csv-rowno {
 }
 
 .edit-container .cm-line.cm-md-codeblock {
-  background: var(--ui-code-bg);
+  /* 半透明底色：让底层的 .cm-selectionLayer 透出而不遮挡选区，同时保持文字位于最上层 */
+  background: color-mix(in srgb, var(--ui-fg) 4.5%, transparent);
   border-left: 1px solid var(--ui-border);
   border-right: 1px solid var(--ui-border);
   margin-left: 6px;
@@ -780,7 +783,7 @@ thead .csv-rowno {
 }
 
 .edit-container .cm-line.cm-md-codeblock.cm-activeLine {
-  background: color-mix(in srgb, var(--ui-code-bg) 94%, var(--ui-fg) 6%);
+  background: color-mix(in srgb, var(--ui-fg) 7.5%, transparent);
 }
 
 .edit-container .cm-line.cm-md-codeblock-start {
@@ -798,7 +801,7 @@ thead .csv-rowno {
 }
 
 .edit-container .cm-md-inline-code {
-  background: var(--ui-code-bg);
+  background: color-mix(in srgb, var(--ui-fg) 5.5%, transparent);
   border-radius: 5px;
   padding: 1px 4px;
 }
@@ -1062,7 +1065,7 @@ thead .csv-rowno {
 .welcome-btn.primary {
   background: var(--ui-accent);
   border-color: var(--ui-accent);
-  color: #fff;
+  color: var(--ui-bg);
 }
 
 .welcome-btn.primary:hover {
@@ -1531,7 +1534,7 @@ thead .csv-rowno {
 }
 
 .floating-stats:hover {
-  color: var(--ui-fg-muted);
+  color: var(--ui-fg);
 }
 
 /* 工具栏紧凑图标按钮（侧边栏 / 更多）：无填充幽灵风格 */
@@ -2371,7 +2374,7 @@ thead .csv-rowno {
 
 .search-toggle.on {
   background: var(--ui-accent);
-  color: #fff;
+  color: var(--ui-bg);
 }
 
 .search-icon-btn {

@@ -41,6 +41,7 @@ function buildMarkdownCodeDecorations(view: EditorView): DecorationSet {
   const doc = view.state.doc;
   const items: Array<{ from: number; to: number; deco: Decoration }> = [];
   const seenLines = new Set<number>();
+  const seenInline = new Set<string>();
 
   for (const { from, to } of view.visibleRanges) {
     syntaxTree(view.state).iterate({
@@ -66,18 +67,24 @@ function buildMarkdownCodeDecorations(view: EditorView): DecorationSet {
           return false;
         }
         if (node.name === "InlineCode") {
-          items.push({
-            from: node.from,
-            to: node.to,
-            deco: Decoration.mark({ class: "cm-md-inline-code" }),
-          });
+          if (node.to > node.from) {
+            const key = `${node.from}:${node.to}`;
+            if (!seenInline.has(key)) {
+              seenInline.add(key);
+              items.push({
+                from: node.from,
+                to: node.to,
+                deco: Decoration.mark({ class: "cm-md-inline-code" }),
+              });
+            }
+          }
           return false;
         }
       },
     });
   }
 
-  items.sort((a, b) => a.from - b.from || a.to - b.to);
+  items.sort((a, b) => a.from - b.from || a.deco.startSide - b.deco.startSide || a.to - b.to);
   const builder = new RangeSetBuilder<Decoration>();
   for (const item of items) {
     builder.add(item.from, item.to, item.deco);
@@ -135,10 +142,14 @@ class ChangeMarker extends GutterMarker {
 
 const changeMarker = new ChangeMarker();
 
-/** 对比基准文本与当前文档，返回所有有变更的 1-based 行号 */
-function computeModifiedLines(savedText: string | null, doc: Text): number[] {
-  if (savedText === null) return [];
-  const savedLines = savedText.replace(/\r\n/g, "\n").split("\n");
+interface SavedSnapshot {
+  raw: string;
+  lines: string[];
+}
+
+/** 对比基准文本与当前文档，返回所有有变更的 1-based 行号（Myers O(ND) diff + 大改动线性频次兜底） */
+function computeModifiedLines(savedLines: string[] | null, doc: Text): number[] {
+  if (savedLines === null) return [];
   const currCount = doc.lines;
   let p = 0;
   while (p < savedLines.length && p < currCount && savedLines[p] === doc.line(p + 1).text) {
@@ -160,46 +171,90 @@ function computeModifiedLines(savedText: string | null, doc: Text): number[] {
   if (n === 0) {
     return m > 0 ? [Math.min(p + 1, currCount)] : [];
   }
-  if (m === 0 || m * n > 160_000) {
+  if (m === 0) {
     const out: number[] = [];
     for (let j = 0; j < n; j++) out.push(p + 1 + j);
     return out;
   }
 
-  const cols = n + 1;
-  const dp = new Uint32Array((m + 1) * cols);
-  for (let i = m - 1; i >= 0; i--) {
-    const a = savedLines[p + i];
-    for (let j = n - 1; j >= 0; j--) {
-      if (a === doc.line(p + 1 + j).text) {
-        dp[i * cols + j] = dp[(i + 1) * cols + (j + 1)] + 1;
-      } else {
-        const down = dp[(i + 1) * cols + j];
-        const right = dp[i * cols + (j + 1)];
-        dp[i * cols + j] = down >= right ? down : right;
-      }
-    }
+  // 一次性提取差异区间的当前行，避免在 diff 循环内反复对 Rope 做 O(log N) 查询
+  const currLines: string[] = new Array(n);
+  for (let j = 0; j < n; j++) {
+    currLines[j] = doc.line(p + 1 + j).text;
   }
 
-  const modified: number[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < m && j < n) {
-    if (savedLines[p + i] === doc.line(p + 1 + j).text) {
-      i++;
-      j++;
-    } else if (dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
-      i++;
+  // Myers O(ND) diff：即使在大文件首尾同时改动（跨度上千行），只要实际改动行数 D 较小也只需毫秒内精确完成
+  const maxD = Math.min(m + n, 256);
+  const off = maxD;
+  const v = new Int32Array(2 * maxD + 1);
+  const trace: Int32Array[] = [];
+  let foundD = -1;
+
+  for (let d = 0; d <= maxD; d++) {
+    trace.push(v.slice());
+    for (let k = -d; k <= d; k += 2) {
+      let x: number;
+      if (k === -d || (k !== d && v[k - 1 + off] < v[k + 1 + off])) {
+        x = v[k + 1 + off];
+      } else {
+        x = v[k - 1 + off] + 1;
+      }
+      let y = x - k;
+      while (x < m && y < n && savedLines[p + x] === currLines[y]) {
+        x++;
+        y++;
+      }
+      v[k + off] = x;
+      if (x >= m && y >= n) {
+        foundD = d;
+        break;
+      }
+    }
+    if (foundD >= 0) break;
+  }
+
+  if (foundD >= 0) {
+    const modified: number[] = [];
+    let x = m;
+    let y = n;
+    for (let d = foundD; d >= 1; d--) {
+      const prevV = trace[d];
+      const k = x - y;
+      const prevK =
+        k === -d || (k !== d && prevV[k - 1 + off] < prevV[k + 1 + off]) ? k + 1 : k - 1;
+      const prevX = prevV[prevK + off];
+      const prevY = prevX - prevK;
+      while (x > prevX && y > prevY) {
+        x--;
+        y--;
+      }
+      if (y > prevY) {
+        modified.push(p + 1 + prevY);
+      }
+      x = prevX;
+      y = prevY;
+    }
+    modified.reverse();
+    return modified;
+  }
+
+  // 改动超过 256 行的极端情况：线性频次比对，避免把中间大量未改动行全标黄
+  const savedCounts = new Map<string, number>();
+  for (let i = 0; i < m; i++) {
+    const line = savedLines[p + i];
+    savedCounts.set(line, (savedCounts.get(line) ?? 0) + 1);
+  }
+  const fallback: number[] = [];
+  for (let j = 0; j < n; j++) {
+    const line = currLines[j];
+    const rem = savedCounts.get(line) ?? 0;
+    if (rem > 0) {
+      savedCounts.set(line, rem - 1);
     } else {
-      modified.push(p + 1 + j);
-      j++;
+      fallback.push(p + 1 + j);
     }
   }
-  while (j < n) {
-    modified.push(p + 1 + j);
-    j++;
-  }
-  return modified;
+  return fallback;
 }
 
 function buildMarkersFromLines(lines: number[], doc: Text): RangeSet<GutterMarker> {
@@ -214,11 +269,15 @@ function buildMarkersFromLines(lines: number[], doc: Text): RangeSet<GutterMarke
   return builder.finish();
 }
 
-const savedTextField = StateField.define<string | null>({
+const savedTextField = StateField.define<SavedSnapshot | null>({
   create: () => null,
   update(val, tr) {
     for (const e of tr.effects) {
-      if (e.is(syncSavedValueEffect)) return e.value;
+      if (e.is(syncSavedValueEffect)) {
+        if (e.value === null) return null;
+        if (val && val.raw === e.value) return val;
+        return { raw: e.value, lines: e.value.replace(/\r\n/g, "\n").split("\n") };
+      }
     }
     return val;
   },
@@ -231,7 +290,7 @@ const modifiedLinesField = StateField.define<RangeSet<GutterMarker>>({
     if (!hasSync && !tr.docChanged) return set;
     const saved = tr.state.field(savedTextField);
     if (saved === null) return RangeSet.empty;
-    const lines = computeModifiedLines(saved, tr.state.doc);
+    const lines = computeModifiedLines(saved.lines, tr.state.doc);
     return buildMarkersFromLines(lines, tr.state.doc);
   },
 });
@@ -286,10 +345,13 @@ export default function MarkdownEditor({
   const viewRef = useRef<EditorView | null>(null);
   const themeComp = useRef(new Compartment());
   const langComp = useRef(new Compartment());
+  const mdCodeComp = useRef(new Compartment());
   const lineNumComp = useRef(new Compartment());
+  const changeGutterComp = useRef(new Compartment());
   const tabSizeComp = useRef(new Compartment());
   const wrapComp = useRef(new Compartment());
   const readOnlyComp = useRef(new Compartment());
+  const lastSavedSyncedRef = useRef<string | null | undefined>(undefined);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onScrollerRef = useRef(onScroller);
@@ -311,7 +373,7 @@ export default function MarkdownEditor({
         lineNumComp.current.of(showLineNumbers ? lineNumbers() : []),
         savedTextField,
         modifiedLinesField,
-        changeHistoryGutter,
+        changeGutterComp.current.of(!readOnly && showLineNumbers ? changeHistoryGutter : []),
         history(),
         drawSelection(),
         indentOnInput(),
@@ -328,7 +390,7 @@ export default function MarkdownEditor({
         ]),
         // 页内查找：状态 + 命中高亮（无 keymap/panel，快捷键与 UI 由 App 层自绘）
         search(),
-        markdownCodePlugin,
+        mdCodeComp.current.of(language === "md" ? markdownCodePlugin : []),
         dynamicGutterPlugin,
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !suppressOnChangeRef.current) {
@@ -386,6 +448,7 @@ export default function MarkdownEditor({
     return () => {
       onScrollerRef.current?.(null);
       if (editorRef) editorRef.current = null;
+      lastSavedSyncedRef.current = undefined;
       view.destroy();
       viewRef.current = null;
     };
@@ -399,15 +462,21 @@ export default function MarkdownEditor({
 
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: langComp.current.reconfigure(resolveLanguageExtension(language)),
+      effects: [
+        langComp.current.reconfigure(resolveLanguageExtension(language)),
+        mdCodeComp.current.reconfigure(language === "md" ? markdownCodePlugin : []),
+      ],
     });
   }, [language]);
 
   useEffect(() => {
     viewRef.current?.dispatch({
-      effects: lineNumComp.current.reconfigure(showLineNumbers ? lineNumbers() : []),
+      effects: [
+        lineNumComp.current.reconfigure(showLineNumbers ? lineNumbers() : []),
+        changeGutterComp.current.reconfigure(!readOnly && showLineNumbers ? changeHistoryGutter : []),
+      ],
     });
-  }, [showLineNumbers]);
+  }, [showLineNumbers, readOnly]);
 
   useEffect(() => {
     viewRef.current?.dispatch({
@@ -433,25 +502,25 @@ export default function MarkdownEditor({
     });
   }, [readOnly]);
 
-  useEffect(() => {
-    const view = viewRef.current;
-    if (view && view.state.doc.toString() !== value) {
-      suppressOnChangeRef.current = true;
-      try {
-        view.dispatch({
-          changes: { from: 0, to: view.state.doc.length, insert: value },
-        });
-      } finally {
-        suppressOnChangeRef.current = false;
-      }
-    }
-  }, [value]);
-
+  // 合并文档切换与基准内容同步到同一事务，避免切换标签时先拿旧基准和新技术文档误比对一遍
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    view.dispatch({ effects: syncSavedValueEffect.of(savedValue ?? null) });
-  }, [savedValue]);
+    const docChanged = view.state.doc.toString() !== value;
+    const nextSaved = savedValue ?? null;
+    const savedChanged = lastSavedSyncedRef.current !== nextSaved;
+    if (!docChanged && !savedChanged) return;
+    lastSavedSyncedRef.current = nextSaved;
+    suppressOnChangeRef.current = true;
+    try {
+      view.dispatch({
+        ...(docChanged ? { changes: { from: 0, to: view.state.doc.length, insert: value } } : {}),
+        ...(savedChanged ? { effects: syncSavedValueEffect.of(nextSaved) } : {}),
+      });
+    } finally {
+      suppressOnChangeRef.current = false;
+    }
+  }, [value, savedValue]);
 
   return <div className={`edit-container${readOnly ? " readonly" : ""}`} ref={hostRef} />;
 }

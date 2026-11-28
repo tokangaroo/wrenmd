@@ -34,7 +34,7 @@ export interface OpenDoc {
   dirty: boolean;
   mode: "read" | "edit";
   kind: DocKind;
-  /** VS Code 式预览标签：单击侧栏打开时复用同一标签（斜体），编辑或双击后固定 */
+  /** VS Code 式预览标签：单击侧栏打开时复用同一标签（斜体），编辑或双击侧栏文件后固定 */
   preview?: boolean;
 }
 

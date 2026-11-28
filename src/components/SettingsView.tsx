@@ -48,6 +48,8 @@ interface Props {
   ) => Promise<boolean>;
 }
 
+let cachedSystemFonts: string[] | null = null;
+
 export default function SettingsView({
   settings,
   onChange,
@@ -68,16 +70,22 @@ export default function SettingsView({
     keep_days: number;
     max_entries: number;
   } | null>(null);
-  const [systemFonts, setSystemFonts] = useState<string[]>([]);
+  const [systemFonts, setSystemFonts] = useState<string[]>(() => cachedSystemFonts ?? []);
 
   useEffect(() => {
-    if (section === "appearance" && systemFonts.length === 0) {
-      api
-        .listSystemFonts()
-        .then(setSystemFonts)
-        .catch(() => {});
-    }
-  }, [section, systemFonts.length]);
+    if (section !== "appearance" || cachedSystemFonts !== null) return;
+    let cancelled = false;
+    api
+      .listSystemFonts()
+      .then((list) => {
+        cachedSystemFonts = list;
+        if (!cancelled) setSystemFonts(list);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [section]);
   const [logNotice, setLogNotice] = useState<{ text: string; tone: "success" | "error" } | null>(
     null
   );
@@ -121,7 +129,8 @@ export default function SettingsView({
   const defaultOpenMode: OpenMode = settings.defaultOpenMode ?? "read";
   const theme: Theme = settings.theme ?? "system";
   const uiFont = settings.uiFont ?? "";
-  const bodyFont = settings.bodyFont ?? "";
+  // 兼容旧配置 markdownFont="sans"：无自定义 bodyFont 时回显为 MiSans，方便用户切回「默认字体」
+  const bodyFont = settings.bodyFont || (settings.markdownFont === "sans" ? "MiSans" : "");
   const monoFont = settings.monoFont ?? "";
   const fontSize =
     typeof settings.fontSize === "number" && Number.isFinite(settings.fontSize)
@@ -419,7 +428,7 @@ export default function SettingsView({
                 </button>
               </Row>
             )}
-            <Row title="显示最近打开" desc="在欢迎页与快捷切换中展示最近打开的文件，关闭后仅隐藏不删除">
+            <Row title="显示最近打开" desc="在欢迎页与快捷切换中展示最近打开的文件，关闭后隐藏且不再新增记录">
               <Toggle checked={showRecent} onChange={(v) => onChange({ showRecentFiles: v })} />
             </Row>
             <Row title="最近打开记录" desc="清空所有最近打开历史，清除后不可恢复">
@@ -512,6 +521,9 @@ export default function SettingsView({
                 onChange={(e) => onChange({ uiFont: e.target.value })}
               >
                 <option value="">默认字体</option>
+                {uiFont && !systemFonts.includes(uiFont) && (
+                  <option value={uiFont}>{uiFont}</option>
+                )}
                 {systemFonts.map((f) => (
                   <option key={f} value={f}>
                     {f}
@@ -523,16 +535,24 @@ export default function SettingsView({
               <select
                 className="settings-select"
                 value={bodyFont}
-                onChange={(e) => onChange({ bodyFont: e.target.value })}
+                onChange={(e) => onChange({ bodyFont: e.target.value, markdownFont: undefined })}
               >
                 <option value="">默认字体</option>
                 <option value="MiSans">MiSans</option>
                 <option value="JetBrainsMapleMono">JetBrainsMapleMono</option>
-                {systemFonts.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
+                {bodyFont &&
+                  bodyFont !== "MiSans" &&
+                  bodyFont !== "JetBrainsMapleMono" &&
+                  !systemFonts.includes(bodyFont) && (
+                    <option value={bodyFont}>{bodyFont}</option>
+                  )}
+                {systemFonts
+                  .filter((f) => f !== "MiSans" && f !== "JetBrainsMapleMono")
+                  .map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
               </select>
             </Row>
             <Row title="等宽字体" desc="源码编辑器、代码块与纯文本视图使用的字体">
@@ -542,6 +562,9 @@ export default function SettingsView({
                 onChange={(e) => onChange({ monoFont: e.target.value })}
               >
                 <option value="">默认字体</option>
+                {monoFont && !systemFonts.includes(monoFont) && (
+                  <option value={monoFont}>{monoFont}</option>
+                )}
                 {systemFonts.map((f) => (
                   <option key={f} value={f}>
                     {f}

@@ -60,17 +60,49 @@ export default function Sidebar({
 
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
-  const [expandCmd, setExpandCmd] = useState<{ version: number; expandAll: boolean }>({
-    version: 0,
-    expandAll: false,
-  });
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() =>
+    root ? new Set([root.path]) : new Set()
+  );
+  const [allExpanded, setAllExpanded] = useState(false);
   const [width, setWidth] = useState(() => clampWidth(initialWidth ?? 250));
   const widthRef = useRef(width);
   widthRef.current = width;
 
   useEffect(() => {
-    setExpandCmd({ version: 0, expandAll: false });
+    setExpandedPaths(root ? new Set([root.path]) : new Set());
+    setAllExpanded(false);
   }, [root?.path]);
+
+  const toggleDir = (path: string) => {
+    setExpandedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) {
+        next.delete(path);
+        setAllExpanded(false);
+      } else {
+        next.add(path);
+      }
+      return next;
+    });
+  };
+
+  const toggleExpandAll = () => {
+    if (!root) return;
+    if (allExpanded) {
+      setExpandedPaths(new Set([root.path]));
+      setAllExpanded(false);
+      return;
+    }
+    const allDirs = new Set<string>();
+    const walk = (entry: FileEntry) => {
+      if (!entry.isDir) return;
+      allDirs.add(entry.path);
+      entry.children?.forEach(walk);
+    };
+    walk(root);
+    setExpandedPaths(allDirs);
+    setAllExpanded(true);
+  };
   // 只在「设置异步加载完成」时应用一次初始宽度；用户已开始拖动则不再覆盖
   const appliedWidthRef = useRef(false);
 
@@ -251,12 +283,12 @@ export default function Sidebar({
         {root ? (
           <TreeNode
             entry={root}
-            depth={0}
             currentPath={currentPath}
             onOpenFile={onOpenFile}
             onContextMenu={handleContextMenu}
             renaming={renaming}
-            expandCmd={expandCmd}
+            expandedPaths={expandedPaths}
+            onToggleDir={toggleDir}
             onRenameEnd={handleRename}
             onRenameCancel={() => setRenaming(null)}
           />
@@ -274,12 +306,12 @@ export default function Sidebar({
         </button>
         <button
           className="icon-btn"
-          title={expandCmd.expandAll ? "全部折叠" : "全部展开"}
-          aria-label={expandCmd.expandAll ? "全部折叠" : "全部展开"}
-          onClick={() => setExpandCmd((c) => ({ version: c.version + 1, expandAll: !c.expandAll }))}
+          title={allExpanded ? "全部折叠" : "全部展开"}
+          aria-label={allExpanded ? "全部折叠" : "全部展开"}
+          onClick={toggleExpandAll}
           disabled={!root}
         >
-          <Icon name={expandCmd.expandAll ? "collapseAll" : "expandAll"} size={15} />
+          <Icon name={allExpanded ? "collapseAll" : "expandAll"} size={15} />
         </button>
         <button className="icon-btn" title="刷新" aria-label="刷新" onClick={onRefresh} disabled={!root}>
           <Icon name="refresh" size={15} />
@@ -324,39 +356,34 @@ export default function Sidebar({
 
 interface TreeNodeProps {
   entry: FileEntry;
-  depth: number;
   currentPath: string | null;
   onOpenFile: (path: string, preview?: boolean) => void;
   onContextMenu: (e: React.MouseEvent, entry: FileEntry) => void;
   renaming: { path: string; name: string } | null;
-  expandCmd: { version: number; expandAll: boolean };
+  expandedPaths: Set<string>;
+  onToggleDir: (path: string) => void;
   onRenameEnd: (entry: FileEntry, name: string) => void;
   onRenameCancel: () => void;
 }
 
 function TreeNode({
   entry,
-  depth,
   currentPath,
   onOpenFile,
   onContextMenu,
   renaming,
-  expandCmd,
+  expandedPaths,
+  onToggleDir,
   onRenameEnd,
   onRenameCancel,
 }: TreeNodeProps) {
-  const [open, setOpen] = useState(depth === 0);
   const isDir = entry.isDir;
+  const open = isDir && expandedPaths.has(entry.path);
   const isActive = currentPath === entry.path;
   const isRenaming = renaming?.path === entry.path;
 
-  useEffect(() => {
-    if (expandCmd.version === 0 || !isDir) return;
-    setOpen(depth === 0 ? true : expandCmd.expandAll);
-  }, [expandCmd, depth, isDir]);
-
   const handleClick = () => {
-    if (isDir) setOpen((o) => !o);
+    if (isDir) onToggleDir(entry.path);
     else onOpenFile(entry.path, true);
   };
 
@@ -409,12 +436,12 @@ function TreeNode({
             <TreeNode
               key={child.path}
               entry={child}
-              depth={depth + 1}
               currentPath={currentPath}
               onOpenFile={onOpenFile}
               onContextMenu={onContextMenu}
               renaming={renaming}
-              expandCmd={expandCmd}
+              expandedPaths={expandedPaths}
+              onToggleDir={onToggleDir}
               onRenameEnd={onRenameEnd}
               onRenameCancel={onRenameCancel}
             />

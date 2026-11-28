@@ -241,8 +241,9 @@ fn do_save_settings(settings: Settings) -> Result<(), String> {
     })
 }
 
-#[tauri::command]
-fn list_system_fonts() -> Result<Vec<String>, String> {
+static SYSTEM_FONTS_CACHE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+fn collect_system_fonts() -> Vec<String> {
     use std::collections::BTreeMap;
     let mut fonts: BTreeMap<String, String> = BTreeMap::new();
 
@@ -250,24 +251,38 @@ fn list_system_fonts() -> Result<Vec<String>, String> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
+        // 按从长到短排列并循环剥离，支持 "Bold Italic" / "ExtraBold Italic" / "Demibold" / "Heavy" 等组合后缀
         let suffixes = [
-            " Bold Italic",
-            " Bold",
-            " Italic",
-            " Regular",
-            " Light Italic",
-            " Light",
-            " Medium Italic",
-            " Medium",
-            " SemiBold Italic",
-            " SemiBold",
-            " Semibold Italic",
-            " Semibold",
-            " ExtraLight",
-            " ExtraBold",
-            " Black",
-            " Thin",
-            " Condensed",
+            " extra light",
+            " ultra light",
+            " extra bold",
+            " ultra bold",
+            " semi bold",
+            " demi bold",
+            " extralight",
+            " ultralight",
+            " extrabold",
+            " ultrabold",
+            " semibold",
+            " demibold",
+            " semicondensed",
+            " condensed",
+            " compressed",
+            " extended",
+            " expanded",
+            " hairline",
+            " regular",
+            " oblique",
+            " medium",
+            " italic",
+            " normal",
+            " narrow",
+            " light",
+            " black",
+            " heavy",
+            " bold",
+            " thin",
+            " book",
         ];
         for key in [
             r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
@@ -292,12 +307,22 @@ fn list_system_fonts() -> Result<Vec<String>, String> {
                     }
                     for part in clean.split(" & ") {
                         let mut family = part.trim().to_string();
-                        for sfx in suffixes {
-                            if let Some(stripped) = family.strip_suffix(sfx) {
-                                if !stripped.trim().is_empty() {
-                                    family = stripped.trim().to_string();
-                                    break;
+                        loop {
+                            let lower = family.to_lowercase();
+                            let mut stripped_any = false;
+                            for sfx in suffixes {
+                                if lower.ends_with(sfx) {
+                                    let cut = family.len() - sfx.len();
+                                    let candidate = family[..cut].trim();
+                                    if !candidate.is_empty() {
+                                        family = candidate.to_string();
+                                        stripped_any = true;
+                                        break;
+                                    }
                                 }
+                            }
+                            if !stripped_any {
+                                break;
                             }
                         }
                         if !family.is_empty() && !family.starts_with('@') {
@@ -352,7 +377,19 @@ fn list_system_fonts() -> Result<Vec<String>, String> {
         }
     }
 
-    Ok(fonts.into_values().collect())
+    fonts.into_values().collect()
+}
+
+#[tauri::command]
+async fn list_system_fonts() -> Result<Vec<String>, String> {
+    if let Some(cached) = SYSTEM_FONTS_CACHE.get() {
+        return Ok(cached.clone());
+    }
+    let fonts = tauri::async_runtime::spawn_blocking(collect_system_fonts)
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = SYSTEM_FONTS_CACHE.set(fonts.clone());
+    Ok(fonts)
 }
 
 #[tauri::command]

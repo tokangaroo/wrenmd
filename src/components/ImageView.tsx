@@ -29,8 +29,11 @@ export default function ImageView({ path, onReveal }: Props) {
     originY: number;
   } | null>(null);
 
-  // 切换图片时恢复默认视图
+  // 切换图片时恢复默认视图并清理未完成的拖拽状态
   useEffect(() => {
+    dragRef.current = null;
+    setDragging(false);
+    stateRef.current = { scale: 1, offset: { x: 0, y: 0 } };
     setScale(1);
     setOffset({ x: 0, y: 0 });
     setSize(null);
@@ -53,12 +56,15 @@ export default function ImageView({ path, onReveal }: Props) {
       const cx = e.clientX - (rect.left + rect.width / 2);
       const cy = e.clientY - (rect.top + rect.height / 2);
       const ratio = nextScale / prevScale;
-
-      setScale(nextScale);
-      setOffset({
+      const nextOffset = {
         x: cx - (cx - prevOffset.x) * ratio,
         y: cy - (cy - prevOffset.y) * ratio,
-      });
+      };
+
+      // 立即同步写回 ref，避免高频率触控板/滚轮事件在下次渲染前丢步
+      stateRef.current = { scale: nextScale, offset: nextOffset };
+      setScale(nextScale);
+      setOffset(nextOffset);
     };
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);
@@ -97,6 +103,7 @@ export default function ImageView({ path, onReveal }: Props) {
   };
 
   const resetView = () => {
+    stateRef.current = { scale: 1, offset: { x: 0, y: 0 } };
     setScale(1);
     setOffset({ x: 0, y: 0 });
   };
