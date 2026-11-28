@@ -77,14 +77,24 @@ export interface Settings {
   lineNumbers?: boolean;
   /** 编辑器 Tab 缩进宽度（空格数） */
   tabSize?: number;
-  /** 编辑器是否自动换行 */
+  /** 编辑器自动换行（Markdown 编辑，默认开启） */
   editorWrap?: boolean;
+  /** 代码与纯文本自动换行（默认关闭，横向滚动） */
+  codeWrap?: boolean;
   /** 内容区宽度模式：compact 紧凑、normal 正常、wide 宽屏 */
   contentWidth?: "compact" | "normal" | "wide";
   /** 各内容宽度模式的最大宽度（px；wide 为 null/0 时铺满） */
   contentWidths?: ContentWidths;
   /** Markdown 阅读正文使用等宽还是无衬线字体（默认 mono） */
   markdownFont?: "mono" | "sans";
+  /** 自定义界面字体（空表示内置 MiSans） */
+  uiFont?: string;
+  /** 自定义正文字体（空表示跟随 markdownFont） */
+  bodyFont?: string;
+  /** 自定义等宽字体（空表示内置 JetBrainsMapleMono） */
+  monoFont?: string;
+  /** 正文与编辑区字体大小（px，默认 14） */
+  fontSize?: number;
   /** 新建文件默认类型 */
   newFileType?: "md" | "txt";
   /** Finder 右键「新建文件」总开关（阶段 C 接通） */

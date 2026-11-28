@@ -22,7 +22,7 @@ const NAV: { id: Section; label: string }[] = [
   { id: "editor", label: "编辑器" },
   { id: "files", label: "文件" },
   { id: "image", label: "图床" },
-  { id: "logs", label: "行为日志" },
+  { id: "logs", label: "日志" },
   { id: "about", label: "关于" },
 ];
 
@@ -68,6 +68,16 @@ export default function SettingsView({
     keep_days: number;
     max_entries: number;
   } | null>(null);
+  const [systemFonts, setSystemFonts] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (section === "appearance" && systemFonts.length === 0) {
+      api
+        .listSystemFonts()
+        .then(setSystemFonts)
+        .catch(() => {});
+    }
+  }, [section, systemFonts.length]);
   const [logNotice, setLogNotice] = useState<{ text: string; tone: "success" | "error" } | null>(
     null
   );
@@ -110,10 +120,22 @@ export default function SettingsView({
 
   const defaultOpenMode: OpenMode = settings.defaultOpenMode ?? "read";
   const theme: Theme = settings.theme ?? "system";
+  const uiFont = settings.uiFont ?? "";
+  const bodyFont = settings.bodyFont ?? "";
+  const monoFont = settings.monoFont ?? "";
+  const fontSize =
+    typeof settings.fontSize === "number" && Number.isFinite(settings.fontSize)
+      ? Math.round(Math.min(Math.max(settings.fontSize, 12), 24))
+      : 14;
+  const [fontSizeDraft, setFontSizeDraft] = useState(String(fontSize));
+  useEffect(() => {
+    setFontSizeDraft(String(fontSize));
+  }, [fontSize]);
   const lineNumbers = settings.lineNumbers ?? true;
   const tabSize: number = settings.tabSize ?? 4;
   const tabSizeValue: TabSize = tabSize === 2 ? "2" : "4";
   const editorWrap = settings.editorWrap ?? true;
+  const codeWrap = settings.codeWrap ?? settings.plainTextWrap ?? false;
   const contentWidth: ContentWidth = settings.contentWidth ?? "normal";
   const resolvedWidths = resolveContentWidths(settings.contentWidths);
   const [widthDrafts, setWidthDrafts] = useState<{ compact: string; normal: string; wide: string }>(() => ({
@@ -185,8 +207,6 @@ export default function SettingsView({
       wide: "",
     });
   };
-  const markdownFont: "mono" | "sans" = settings.markdownFont ?? "mono";
-  const plainTextWrap = settings.plainTextWrap ?? true;
   const showRecent = settings.showRecentFiles ?? true;
   const restoreSession = settings.restoreSession ?? false;
   const startupFolder = settings.startupFolder ?? "none";
@@ -399,16 +419,6 @@ export default function SettingsView({
                 </button>
               </Row>
             )}
-            <Row title="默认打开模式" desc="打开已有文档时的默认视图，新建文档始终进入编辑">
-              <Segmented<OpenMode>
-                value={defaultOpenMode}
-                onChange={(v) => onChange({ defaultOpenMode: v })}
-                options={[
-                  { value: "read", label: "预览" },
-                  { value: "edit", label: "编辑" },
-                ]}
-              />
-            </Row>
             <Row title="显示最近打开" desc="在欢迎页与快捷切换中展示最近打开的文件，关闭后仅隐藏不删除">
               <Toggle checked={showRecent} onChange={(v) => onChange({ showRecentFiles: v })} />
             </Row>
@@ -436,37 +446,6 @@ export default function SettingsView({
                   { value: "dark", label: "暗色" },
                 ]}
               />
-            </Row>
-            <Row title="Markdown 阅读字体" desc="设置预览模式正文字体，代码块始终保持等宽">
-              <Segmented<"mono" | "sans">
-                value={markdownFont}
-                onChange={(v) => onChange({ markdownFont: v })}
-                options={[
-                  { value: "mono", label: "等宽" },
-                  { value: "sans", label: "无衬线" },
-                ]}
-              />
-            </Row>
-          </Section>
-        )}
-
-        {section === "editor" && (
-          <Section title="编辑器">
-            <Row title="显示行号" desc="编辑源码时在左侧显示行号">
-              <Toggle checked={lineNumbers} onChange={(v) => onChange({ lineNumbers: v })} />
-            </Row>
-            <Row title="Tab 宽度" desc="按下 Tab 键时缩进的空格数">
-              <Segmented<TabSize>
-                value={tabSizeValue}
-                onChange={(v) => onChange({ tabSize: Number(v) })}
-                options={[
-                  { value: "2", label: "2" },
-                  { value: "4", label: "4" },
-                ]}
-              />
-            </Row>
-            <Row title="自动换行" desc="超出窗口宽度时自动折行，关闭则横向滚动">
-              <Toggle checked={editorWrap} onChange={(v) => onChange({ editorWrap: v })} />
             </Row>
             <Row title="内容宽度" desc="切换正文与编辑区的排版宽度，宽屏适合长代码与大表格">
               <Segmented<ContentWidth>
@@ -526,6 +505,137 @@ export default function SettingsView({
                 </button>
               </div>
             </Row>
+            <Row title="界面字体" desc="菜单、侧边栏、标签页与设置界面使用的字体">
+              <select
+                className="settings-select"
+                value={uiFont}
+                onChange={(e) => onChange({ uiFont: e.target.value })}
+              >
+                <option value="">默认字体</option>
+                {systemFonts.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </Row>
+            <Row title="正文字体" desc="Markdown 预览正文使用的字体">
+              <select
+                className="settings-select"
+                value={bodyFont}
+                onChange={(e) => onChange({ bodyFont: e.target.value })}
+              >
+                <option value="">默认字体</option>
+                <option value="MiSans">MiSans</option>
+                <option value="JetBrainsMapleMono">JetBrainsMapleMono</option>
+                {systemFonts.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </Row>
+            <Row title="等宽字体" desc="源码编辑器、代码块与纯文本视图使用的字体">
+              <select
+                className="settings-select"
+                value={monoFont}
+                onChange={(e) => onChange({ monoFont: e.target.value })}
+              >
+                <option value="">默认字体</option>
+                {systemFonts.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </Row>
+            <Row title="字体大小" desc="预览正文与编辑区的基准字号">
+              <div className="settings-font-size">
+                <button
+                  type="button"
+                  className="settings-step-btn"
+                  disabled={fontSize <= 12}
+                  onClick={() => onChange({ fontSize: Math.max(12, fontSize - 1) })}
+                  aria-label="减小字号"
+                >
+                  -
+                </button>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  className="settings-input settings-width-input"
+                  value={fontSizeDraft}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setFontSizeDraft(raw);
+                    const n = Number(raw.trim());
+                    if (raw.trim() !== "" && Number.isFinite(n) && n >= 12 && n <= 24) {
+                      onChange({ fontSize: Math.round(n) });
+                    }
+                  }}
+                  onBlur={() => {
+                    const n = Number(fontSizeDraft.trim());
+                    const next =
+                      fontSizeDraft.trim() !== "" && Number.isFinite(n)
+                        ? Math.round(Math.min(Math.max(n, 12), 24))
+                        : fontSize;
+                    onChange({ fontSize: next });
+                    setFontSizeDraft(String(next));
+                  }}
+                />
+                <button
+                  type="button"
+                  className="settings-step-btn"
+                  disabled={fontSize >= 24}
+                  onClick={() => onChange({ fontSize: Math.min(24, fontSize + 1) })}
+                  aria-label="增大字号"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  className="settings-width-reset"
+                  disabled={fontSize === 14}
+                  onClick={() => onChange({ fontSize: 14 })}
+                >
+                  重置
+                </button>
+              </div>
+            </Row>
+          </Section>
+        )}
+
+        {section === "editor" && (
+          <Section title="编辑器">
+            <Row title="默认打开模式" desc="打开已有文档时的默认视图，新建文档始终进入编辑">
+              <Segmented<OpenMode>
+                value={defaultOpenMode}
+                onChange={(v) => onChange({ defaultOpenMode: v })}
+                options={[
+                  { value: "read", label: "预览" },
+                  { value: "edit", label: "编辑" },
+                ]}
+              />
+            </Row>
+            <Row title="显示行号" desc="编辑源码时在左侧显示行号">
+              <Toggle checked={lineNumbers} onChange={(v) => onChange({ lineNumbers: v })} />
+            </Row>
+            <Row title="Tab 宽度" desc="按下 Tab 键时缩进的空格数">
+              <Segmented<TabSize>
+                value={tabSizeValue}
+                onChange={(v) => onChange({ tabSize: Number(v) })}
+                options={[
+                  { value: "2", label: "2" },
+                  { value: "4", label: "4" },
+                ]}
+              />
+            </Row>
+            <Row title="自动换行" desc="编辑 Markdown 时超出宽度自动折行，关闭则横向滚动">
+              <Toggle checked={editorWrap} onChange={(v) => onChange({ editorWrap: v })} />
+            </Row>
+            <Row title="代码自动换行" desc="代码与纯文本文件超出宽度时自动折行，关闭则横向滚动">
+              <Toggle checked={codeWrap} onChange={(v) => onChange({ codeWrap: v })} />
+            </Row>
           </Section>
         )}
 
@@ -540,9 +650,6 @@ export default function SettingsView({
                   { value: "txt", label: "纯文本" },
                 ]}
               />
-            </Row>
-            <Row title="纯文本视图换行" desc="普通文本在预览模式下自动折行，关闭则横向滚动">
-              <Toggle checked={plainTextWrap} onChange={(v) => onChange({ plainTextWrap: v })} />
             </Row>
             {isMac && (
               <>
@@ -738,7 +845,7 @@ export default function SettingsView({
         )}
 
         {section === "logs" && (
-          <Section title="行为日志">
+          <Section title="日志">
             <div className="settings-row">
               <div className="settings-row-text">
                 <div className="settings-row-title">日志目录</div>

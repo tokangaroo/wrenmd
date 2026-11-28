@@ -4,6 +4,7 @@ import type { ContentHit, FileContent, FileEntry, ImageRecord, PathResolution, S
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
+  listSystemFonts: () => invoke<string[]>("list_system_fonts"),
   // ⌘N 新建独立窗口，返回新窗口 label（win-N）
   newWindow: () => invoke<string>("new_window"),
   openDirectory: (path: string) => invoke<FileEntry>("open_directory", { path }),

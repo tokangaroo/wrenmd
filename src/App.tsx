@@ -222,6 +222,7 @@ export default function App() {
   const mdRef = useRef<HTMLDivElement>(null);
   // 纯文本预览的 <pre>(页内查找在预览模式的高亮容器)
   const plainViewRef = useRef<HTMLPreElement>(null);
+  const savedContentRef = useRef<Record<string, string>>({});
   // 页内查找替换面板:seq 变化时重挂(重新预填/聚焦)
   const [searchPanel, setSearchPanel] = useState<{
     open: boolean;
@@ -301,8 +302,14 @@ export default function App() {
     [theme, systemDark]
   );
   const lineNumbersOn = settings.lineNumbers ?? true;
+  const savedValue = active
+    ? active.dirty
+      ? (savedContentRef.current[active.id] ?? active.content)
+      : (savedContentRef.current[active.id] = active.content)
+    : undefined;
   const tabSize = settings.tabSize ?? 4;
   const editorWrap = settings.editorWrap ?? true;
+  const codeWrap = settings.codeWrap ?? settings.plainTextWrap ?? false;
   const contentWidth = settings.contentWidth ?? "normal";
   const markdownFont = settings.markdownFont ?? "mono";
   const editorLanguage = kind === "md" ? "md" : (languageNameForPath(currentPath) ?? "text");
@@ -541,6 +548,28 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
   }, [resolvedTheme]);
+
+  useEffect(() => {
+    const quoteFont = (name: string) => `"${name.replace(/"/g, '\\"')}"`;
+    const root = document.documentElement.style;
+    const sansBase = '"MiSans", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+    const monoBase = '"JetBrainsMapleMono", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", monospace';
+    const uiFontStack = settings.uiFont ? `${quoteFont(settings.uiFont)}, ${sansBase}` : sansBase;
+    const monoFontStack = settings.monoFont ? `${quoteFont(settings.monoFont)}, ${monoBase}` : monoBase;
+    const bodyFontStack = settings.bodyFont
+      ? `${quoteFont(settings.bodyFont)}, ${uiFontStack}`
+      : (settings.markdownFont ?? "mono") === "sans"
+        ? uiFontStack
+        : monoFontStack;
+    const size =
+      typeof settings.fontSize === "number" && Number.isFinite(settings.fontSize)
+        ? Math.round(Math.min(Math.max(settings.fontSize, 12), 24))
+        : 14;
+    root.setProperty("--font-sans", uiFontStack);
+    root.setProperty("--font-mono", monoFontStack);
+    root.setProperty("--font-body", bodyFontStack);
+    root.setProperty("--content-font-size", `${size}px`);
+  }, [settings.uiFont, settings.bodyFont, settings.monoFont, settings.markdownFont, settings.fontSize]);
 
   useEffect(() => {
     if (!activeId) return;
@@ -2243,7 +2272,7 @@ export default function App() {
                   <CsvTable rows={csvRows} onCopy={(tsv, n) => void copyCsvRows(tsv, n)} />
                 ) : mode === "read" && editorLanguage === "text" ? (
                   <div className="content-scroll">
-                    <pre ref={plainViewRef} className={`plain-view${settings.plainTextWrap ?? true ? "" : " nowrap"}`}>
+                    <pre ref={plainViewRef} className={`plain-view${codeWrap ? "" : " nowrap"}`}>
                       {content}
                     </pre>
                   </div>
@@ -2255,8 +2284,9 @@ export default function App() {
                     editorRef={editorViewRef}
                     showLineNumbers={lineNumbersOn}
                     tabSize={tabSize}
-                    wrap={editorWrap}
+                    wrap={codeWrap}
                     readOnly={mode === "read"}
+                    savedValue={savedValue}
                     onChange={(v) => updateActive({ content: v, dirty: true })}
                     onSelectionChange={(n) => setEditorSelectedRef.current?.(n)}
                   />
@@ -2266,7 +2296,7 @@ export default function App() {
                   <div
                     className={`md-container markdown-body${resolvedTheme === "dark" ? " dark" : ""}${
                       markdownFont === "sans" ? " font-sans" : ""
-                    }`}
+                    }${codeWrap ? " code-wrap" : ""}`}
                     ref={mdRef}
                     dangerouslySetInnerHTML={htmlObj}
                   />
@@ -2279,6 +2309,7 @@ export default function App() {
                   showLineNumbers={lineNumbersOn}
                   tabSize={tabSize}
                   wrap={editorWrap}
+                  savedValue={savedValue}
                   onChange={(v) => updateActive({ content: v, dirty: true })}
                   onPasteImage={pasteImage}
                   onSelectionChange={(n) => setEditorSelectedRef.current?.(n)}
@@ -2327,6 +2358,7 @@ export default function App() {
               />
             )}
           </div>
+          {!showSettings && toast && <div className="toast">{toast}</div>}
         </div>
       </div>
 
@@ -2360,7 +2392,7 @@ export default function App() {
         />
       )}
 
-      {toast && <div className="toast">{toast}</div>}
+      {showSettings && toast && <div className="toast">{toast}</div>}
 
       {dialog?.kind === "confirm" && (
         <ConfirmDialog
@@ -2522,13 +2554,15 @@ function FloatingStats({
     setSelectedChars(0);
     if (mode !== "read") return;
     const onSel = () => {
+      const container = mdRef.current ?? plainViewRef.current;
+      // 代码文件在预览态由 CodeMirror（readOnly）渲染，交由 onSelectionChange 统计，不让全局 selectionchange 清零
+      if (!container) return;
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed) {
         setSelectedChars(0);
         return;
       }
-      const container = mdRef.current ?? plainViewRef.current;
-      if (container && sel.anchorNode && container.contains(sel.anchorNode)) {
+      if (sel.anchorNode && container.contains(sel.anchorNode)) {
         setSelectedChars(sel.toString().length);
       } else {
         setSelectedChars(0);

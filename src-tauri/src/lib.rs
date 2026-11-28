@@ -85,6 +85,14 @@ pub struct Settings {
     #[serde(default)]
     markdown_font: Option<String>,
     #[serde(default)]
+    ui_font: Option<String>,
+    #[serde(default)]
+    body_font: Option<String>,
+    #[serde(default)]
+    mono_font: Option<String>,
+    #[serde(default)]
+    font_size: Option<u32>,
+    #[serde(default)]
     new_file_menu_enabled: Option<bool>,
     #[serde(default)]
     new_file_types: Vec<String>,
@@ -98,6 +106,8 @@ pub struct Settings {
     tab_size: Option<u32>,
     #[serde(default)]
     editor_wrap: Option<bool>,
+    #[serde(default)]
+    code_wrap: Option<bool>,
     #[serde(default)]
     restore_session: Option<bool>,
     #[serde(default)]
@@ -229,6 +239,120 @@ fn do_save_settings(settings: Settings) -> Result<(), String> {
         let _ = fs::remove_file(&tmp);
         e.to_string()
     })
+}
+
+#[tauri::command]
+fn list_system_fonts() -> Result<Vec<String>, String> {
+    use std::collections::BTreeMap;
+    let mut fonts: BTreeMap<String, String> = BTreeMap::new();
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let suffixes = [
+            " Bold Italic",
+            " Bold",
+            " Italic",
+            " Regular",
+            " Light Italic",
+            " Light",
+            " Medium Italic",
+            " Medium",
+            " SemiBold Italic",
+            " SemiBold",
+            " Semibold Italic",
+            " Semibold",
+            " ExtraLight",
+            " ExtraBold",
+            " Black",
+            " Thin",
+            " Condensed",
+        ];
+        for key in [
+            r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
+            r"HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
+        ] {
+            if let Ok(out) = std::process::Command::new("reg")
+                .args(["query", key])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                let text = String::from_utf8_lossy(&out.stdout);
+                for line in text.lines() {
+                    let trimmed = line.trim();
+                    let Some((raw_name, _)) = trimmed.split_once("REG_") else {
+                        continue;
+                    };
+                    let mut clean = raw_name.trim().to_string();
+                    for tag in [" (TrueType)", " (OpenType)", " (All res)", " (VGA res)", " (8514 res)"] {
+                        if let Some(stripped) = clean.strip_suffix(tag) {
+                            clean = stripped.trim().to_string();
+                        }
+                    }
+                    for part in clean.split(" & ") {
+                        let mut family = part.trim().to_string();
+                        for sfx in suffixes {
+                            if let Some(stripped) = family.strip_suffix(sfx) {
+                                if !stripped.trim().is_empty() {
+                                    family = stripped.trim().to_string();
+                                    break;
+                                }
+                            }
+                        }
+                        if !family.is_empty() && !family.starts_with('@') {
+                            fonts.entry(family.to_lowercase()).or_insert(family);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("system_profiler")
+            .args(["SPFontsDataType", "-json"])
+            .output()
+        {
+            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+                if let Some(items) = val.get("SPFontsDataType").and_then(|v| v.as_array()) {
+                    for item in items {
+                        if let Some(typefaces) = item.get("typefaces").and_then(|v| v.as_array()) {
+                            for tf in typefaces {
+                                if let Some(fam) = tf.get("family").and_then(|v| v.as_str()) {
+                                    let f = fam.trim();
+                                    if !f.is_empty() && !f.starts_with('.') {
+                                        fonts.entry(f.to_lowercase()).or_insert_with(|| f.to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(out) = std::process::Command::new("fc-list")
+            .args([":", "family"])
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                for fam in line.split(',') {
+                    let f = fam.trim();
+                    if !f.is_empty() {
+                        fonts.entry(f.to_lowercase()).or_insert_with(|| f.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(fonts.into_values().collect())
 }
 
 #[tauri::command]
@@ -1370,6 +1494,7 @@ pub fn run() {    let mut builder = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
+            list_system_fonts,
             new_window,
             open_directory,
             read_text_file,
