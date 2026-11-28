@@ -238,7 +238,12 @@ function openLightbox(src: string, alt?: string) {
   lightboxEl = overlay;
 }
 
-// 代码块：悬停显示一键复制
+const COPY_SVG =
+  '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>';
+const CHECK_SVG =
+  '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 8.4 6.5 11.7 12.8 4.8"/></svg>';
+
+// 代码块：悬停显示一键复制图标
 function enhanceCodeBlocks(root: HTMLElement, opts?: EnhanceOptions) {
   root.querySelectorAll("pre").forEach((pre) => {
     if (pre.classList.contains("mermaid-error")) return;
@@ -246,15 +251,22 @@ function enhanceCodeBlocks(root: HTMLElement, opts?: EnhanceOptions) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "code-copy";
-    btn.textContent = "复制";
+    btn.title = "复制代码";
     btn.setAttribute("aria-label", "复制代码");
+    btn.innerHTML = COPY_SVG;
+    let timer = 0;
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const code = (pre.querySelector("code") as HTMLElement | null)?.innerText ?? pre.innerText;
       navigator.clipboard.writeText(code);
-      btn.textContent = "已复制";
+      btn.innerHTML = CHECK_SVG;
+      btn.classList.add("copied");
       opts?.onToast?.("已复制代码");
-      window.setTimeout(() => (btn.textContent = "复制"), 1200);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        btn.innerHTML = COPY_SVG;
+        btn.classList.remove("copied");
+      }, 1200);
     });
     pre.appendChild(btn);
   });

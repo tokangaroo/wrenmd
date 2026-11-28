@@ -28,7 +28,9 @@ type IconName =
   | "log"
   | "compact"
   | "normal"
-  | "wide";
+  | "wide"
+  | "collapseAll"
+  | "expandAll";
 
 const PATHS: Record<IconName, string[]> = {
   folder: [
@@ -76,6 +78,8 @@ const PATHS: Record<IconName, string[]> = {
   compact: ["M2.5 3.5h11v9h-11z", "M6 5.5h4v5H6z"],
   normal: ["M2.5 3.5h11v9h-11z", "M4.5 5.5h7v5h-7z"],
   wide: ["M2.5 3.5h11v9h-11z", "M3.5 5.5h9v5h-9z"],
+  collapseAll: ["M5 3.5 8 6.5 11 3.5", "M5 12.5 8 9.5 11 12.5"],
+  expandAll: ["M5 6 8 3 11 6", "M5 10 8 13 11 10"],
 };
 
 interface IconProps {

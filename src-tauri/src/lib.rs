@@ -56,6 +56,14 @@ pub struct FileEntry {
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct ContentWidths {
+    compact: Option<u32>,
+    normal: Option<u32>,
+    wide: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct Settings {
     #[serde(default)]
     recent_files: Vec<String>,
@@ -72,6 +80,8 @@ pub struct Settings {
     plain_text_wrap: Option<bool>,
     #[serde(default)]
     content_width: Option<String>,
+    #[serde(default)]
+    content_widths: Option<ContentWidths>,
     #[serde(default)]
     markdown_font: Option<String>,
     #[serde(default)]

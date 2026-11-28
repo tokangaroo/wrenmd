@@ -34,6 +34,8 @@ export interface OpenDoc {
   dirty: boolean;
   mode: "read" | "edit";
   kind: DocKind;
+  /** VS Code 式预览标签：单击侧栏打开时复用同一标签（斜体），编辑或双击后固定 */
+  preview?: boolean;
 }
 
 /** 批量读文件的返回项 */
@@ -79,6 +81,8 @@ export interface Settings {
   editorWrap?: boolean;
   /** 内容区宽度模式：compact 紧凑、normal 正常、wide 宽屏 */
   contentWidth?: "compact" | "normal" | "wide";
+  /** 各内容宽度模式的最大宽度（px；wide 为 null/0 时铺满） */
+  contentWidths?: ContentWidths;
   /** Markdown 阅读正文使用等宽还是无衬线字体（默认 mono） */
   markdownFont?: "mono" | "sans";
   /** 新建文件默认类型 */
@@ -89,6 +93,34 @@ export interface Settings {
   newFileTypes?: ("txt" | "md")[];
   /** 图床配置 */
   imageHost?: ImageHostConfig;
+}
+
+/** 内容区各模式最大宽度配置 */
+export interface ContentWidths {
+  compact: number;
+  normal: number;
+  wide: number | null;
+}
+
+export const DEFAULT_CONTENT_WIDTHS: ContentWidths = {
+  compact: 680,
+  normal: 900,
+  wide: null,
+};
+
+/** 补全内容宽度配置默认值（兼容旧版 settings.json） */
+export function resolveContentWidths(raw?: Partial<ContentWidths> | null): ContentWidths {
+  const clampPx = (v: unknown, fallback: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= 320 ? Math.round(Math.min(v, 3000)) : fallback;
+  const wide =
+    typeof raw?.wide === "number" && Number.isFinite(raw.wide) && raw.wide > 0
+      ? Math.round(Math.min(Math.max(raw.wide, 320), 4000))
+      : null;
+  return {
+    compact: clampPx(raw?.compact, DEFAULT_CONTENT_WIDTHS.compact),
+    normal: clampPx(raw?.normal, DEFAULT_CONTENT_WIDTHS.normal),
+    wide,
+  };
 }
 
 /** S3 兼容图床配置 */

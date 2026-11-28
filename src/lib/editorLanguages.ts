@@ -23,6 +23,22 @@ import { groovy } from "@codemirror/legacy-modes/mode/groovy";
 import { haskell } from "@codemirror/legacy-modes/mode/haskell";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { powerShell } from "@codemirror/legacy-modes/mode/powershell";
+import { dockerFile } from "@codemirror/legacy-modes/mode/dockerfile";
+import { nginx } from "@codemirror/legacy-modes/mode/nginx";
+import { cmake } from "@codemirror/legacy-modes/mode/cmake";
+import { protobuf } from "@codemirror/legacy-modes/mode/protobuf";
+import { r } from "@codemirror/legacy-modes/mode/r";
+import { julia } from "@codemirror/legacy-modes/mode/julia";
+import { erlang } from "@codemirror/legacy-modes/mode/erlang";
+import { clojure } from "@codemirror/legacy-modes/mode/clojure";
+import { stex } from "@codemirror/legacy-modes/mode/stex";
+import { stylus } from "@codemirror/legacy-modes/mode/stylus";
+import { pug } from "@codemirror/legacy-modes/mode/pug";
+import { jinja2 } from "@codemirror/legacy-modes/mode/jinja2";
+import { vb } from "@codemirror/legacy-modes/mode/vb";
+import { vbScript } from "@codemirror/legacy-modes/mode/vbscript";
+import { nsis } from "@codemirror/legacy-modes/mode/nsis";
+import { http } from "@codemirror/legacy-modes/mode/http";
 import { basename } from "./platform";
 
 /** 扩展名 → 高亮语言名。未列出的扩展名保持纯文本。 */
@@ -95,6 +111,47 @@ const EXT_LANG: Record<string, string> = {
   sql: "sql",
   diff: "diff",
   patch: "diff",
+  dockerfile: "dockerfile",
+  nginx: "nginx",
+  cmake: "cmake",
+  proto: "protobuf",
+  r: "r",
+  jl: "julia",
+  erl: "erlang",
+  hrl: "erlang",
+  clj: "clojure",
+  cljs: "clojure",
+  cljc: "clojure",
+  edn: "clojure",
+  tex: "stex",
+  latex: "stex",
+  sty: "stex",
+  styl: "stylus",
+  pug: "pug",
+  jade: "pug",
+  j2: "jinja2",
+  jinja: "jinja2",
+  jinja2: "jinja2",
+  vb: "vb",
+  vbs: "vbscript",
+  nsi: "nsis",
+  nsh: "nsis",
+  http: "http",
+};
+
+/** 无扩展名或点文件名的特殊映射 */
+const FILENAME_LANG: Record<string, string> = {
+  dockerfile: "dockerfile",
+  containerfile: "dockerfile",
+  makefile: "shell",
+  cmakelists: "cmake",
+  "cmakelists.txt": "cmake",
+  "nginx.conf": "nginx",
+  ".env": "properties",
+  ".bashrc": "shell",
+  ".bash_profile": "shell",
+  ".zshrc": "shell",
+  ".profile": "shell",
 };
 
 /** 语言名 → CodeMirror 扩展。markdown 用 Lezer，其余走轻量 stream 模式。 */
@@ -133,15 +190,33 @@ const LANG_EXT: Record<string, Extension> = {
   powershell: StreamLanguage.define(powerShell),
   sql: StreamLanguage.define(standardSQL),
   diff: StreamLanguage.define(diff),
+  dockerfile: StreamLanguage.define(dockerFile),
+  nginx: StreamLanguage.define(nginx),
+  cmake: StreamLanguage.define(cmake),
+  protobuf: StreamLanguage.define(protobuf),
+  r: StreamLanguage.define(r),
+  julia: StreamLanguage.define(julia),
+  erlang: StreamLanguage.define(erlang),
+  clojure: StreamLanguage.define(clojure),
+  stex: StreamLanguage.define(stex),
+  stylus: StreamLanguage.define(stylus),
+  pug: StreamLanguage.define(pug),
+  jinja2: StreamLanguage.define(jinja2),
+  vb: StreamLanguage.define(vb),
+  vbscript: StreamLanguage.define(vbScript),
+  nsis: StreamLanguage.define(nsis),
+  http: StreamLanguage.define(http),
 };
 
 /** 根据文件路径返回编辑器语言名；Markdown 在调用方已单独判断。 */
 export function languageNameForPath(path: string | null): string | null {
   if (!path) return null;
-  const name = basename(path);
-  const dot = name.lastIndexOf(".");
+  const lower = basename(path).toLowerCase();
+  if (FILENAME_LANG[lower]) return FILENAME_LANG[lower];
+  if (lower.startsWith(".env.")) return "properties";
+  const dot = lower.lastIndexOf(".");
   if (dot <= 0) return null;
-  return EXT_LANG[name.slice(dot + 1).toLowerCase()] ?? null;
+  return EXT_LANG[lower.slice(dot + 1)] ?? null;
 }
 
 /** 把语言名解析为 CodeMirror 扩展；text/null 返回空扩展。 */

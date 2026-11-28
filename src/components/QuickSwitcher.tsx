@@ -224,6 +224,20 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onInputKeyDown}
           />
+          {query.length > 0 && (
+            <button
+              type="button"
+              className="quick-switcher-clear"
+              title="清空"
+              aria-label="清空"
+              onClick={() => {
+                setQuery("");
+                inputRef.current?.focus();
+              }}
+            >
+              <Icon name="close" size={13} />
+            </button>
+          )}
         </div>
         <div className="quick-switcher-list" ref={listRef}>
           {rows.length === 0 && (

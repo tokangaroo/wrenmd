@@ -34,8 +34,12 @@ interface Props {
   editorRef?: { current: EditorView | null };
   /** 注册 CodeMirror 滚动容器（分屏滚动联动用） */
   onScroller?: (el: HTMLDivElement | null) => void;
+  /** 是否只读（代码预览模式） */
+  readOnly?: boolean;
   /** 处理剪贴板图片，返回要插入的 Markdown 字符串；未处理返回 null */
   onPasteImage?: (file: File) => Promise<string | null>;
+  /** 选区变化时回调选中字符数 */
+  onSelectionChange?: (selectedChars: number) => void;
 }
 
 export default function MarkdownEditor({
@@ -48,7 +52,9 @@ export default function MarkdownEditor({
   showLineNumbers = true,
   tabSize = 4,
   wrap = true,
+  readOnly = false,
   onPasteImage,
+  onSelectionChange,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -57,12 +63,15 @@ export default function MarkdownEditor({
   const lineNumComp = useRef(new Compartment());
   const tabSizeComp = useRef(new Compartment());
   const wrapComp = useRef(new Compartment());
+  const readOnlyComp = useRef(new Compartment());
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onScrollerRef = useRef(onScroller);
   onScrollerRef.current = onScroller;
   const onPasteImageRef = useRef(onPasteImage);
   onPasteImageRef.current = onPasteImage;
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  onSelectionChangeRef.current = onSelectionChange;
   const suppressOnChangeRef = useRef(false);
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -84,11 +93,19 @@ export default function MarkdownEditor({
         tabSizeComp.current.of([indentUnit.of(" ".repeat(tabSize)), EditorState.tabSize.of(tabSize)]),
         langComp.current.of(resolveLanguageExtension(language)),
         wrapComp.current.of(wrap ? EditorView.lineWrapping : []),
+        readOnlyComp.current.of([
+          EditorState.readOnly.of(readOnly),
+          EditorView.editable.of(!readOnly),
+        ]),
         // 页内查找：状态 + 命中高亮（无 keymap/panel，快捷键与 UI 由 App 层自绘）
         search(),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !suppressOnChangeRef.current) {
             onChangeRef.current(update.state.doc.toString());
+          }
+          if (update.selectionSet || update.docChanged) {
+            const count = update.state.selection.ranges.reduce((sum, r) => sum + (r.to - r.from), 0);
+            onSelectionChangeRef.current?.(count);
           }
         }),
         EditorView.domEventHandlers({
@@ -177,6 +194,15 @@ export default function MarkdownEditor({
   }, [wrap]);
 
   useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: readOnlyComp.current.reconfigure([
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
+      ]),
+    });
+  }, [readOnly]);
+
+  useEffect(() => {
     const view = viewRef.current;
     if (view && view.state.doc.toString() !== value) {
       suppressOnChangeRef.current = true;
@@ -190,5 +216,5 @@ export default function MarkdownEditor({
     }
   }, [value]);
 
-  return <div className="edit-container" ref={hostRef} />;
+  return <div className={`edit-container${readOnly ? " readonly" : ""}`} ref={hostRef} />;
 }

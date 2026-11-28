@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import type { ImageHostConfig, ImageRecord, Settings } from "../types";
+import { DEFAULT_CONTENT_WIDTHS, resolveContentWidths, type ImageHostConfig, type ImageRecord, type Settings } from "../types";
 import { api } from "../lib/tauri";
 import { isMac } from "../lib/platform";
 import Icon from "./Icon";
@@ -115,6 +115,76 @@ export default function SettingsView({
   const tabSizeValue: TabSize = tabSize === 2 ? "2" : "4";
   const editorWrap = settings.editorWrap ?? true;
   const contentWidth: ContentWidth = settings.contentWidth ?? "normal";
+  const resolvedWidths = resolveContentWidths(settings.contentWidths);
+  const [widthDrafts, setWidthDrafts] = useState<{ compact: string; normal: string; wide: string }>(() => ({
+    compact: String(resolvedWidths.compact),
+    normal: String(resolvedWidths.normal),
+    wide: resolvedWidths.wide ? String(resolvedWidths.wide) : "",
+  }));
+
+  useEffect(() => {
+    setWidthDrafts({
+      compact: String(resolvedWidths.compact),
+      normal: String(resolvedWidths.normal),
+      wide: resolvedWidths.wide ? String(resolvedWidths.wide) : "",
+    });
+  }, [resolvedWidths.compact, resolvedWidths.normal, resolvedWidths.wide]);
+
+  const handleWidthInput = (key: ContentWidth, raw: string) => {
+    setWidthDrafts((prev) => ({ ...prev, [key]: raw }));
+    const trimmed = raw.trim();
+    if (key === "wide") {
+      if (trimmed === "" || trimmed === "0") {
+        onChange({ contentWidths: { ...resolvedWidths, wide: null } });
+        return;
+      }
+      const num = Number(trimmed);
+      if (Number.isFinite(num) && num >= 320 && num <= 4000) {
+        onChange({ contentWidths: { ...resolvedWidths, wide: Math.round(num) } });
+      }
+      return;
+    }
+    const num = Number(trimmed);
+    if (trimmed !== "" && Number.isFinite(num) && num >= 320 && num <= 3000) {
+      onChange({ contentWidths: { ...resolvedWidths, [key]: Math.round(num) } });
+    }
+  };
+
+  const handleWidthBlur = (key: ContentWidth) => {
+    const trimmed = widthDrafts[key].trim();
+    if (key === "wide") {
+      const num = Number(trimmed);
+      if (trimmed === "" || !Number.isFinite(num) || num <= 0) {
+        onChange({ contentWidths: { ...resolvedWidths, wide: null } });
+        setWidthDrafts((prev) => ({ ...prev, wide: "" }));
+        return;
+      }
+      const clamped = Math.round(Math.min(Math.max(num, 320), 4000));
+      onChange({ contentWidths: { ...resolvedWidths, wide: clamped } });
+      setWidthDrafts((prev) => ({ ...prev, wide: String(clamped) }));
+      return;
+    }
+    const num = Number(trimmed);
+    const fallback = resolvedWidths[key];
+    const next =
+      trimmed !== "" && Number.isFinite(num) ? Math.round(Math.min(Math.max(num, 320), 3000)) : fallback;
+    onChange({ contentWidths: { ...resolvedWidths, [key]: next } });
+    setWidthDrafts((prev) => ({ ...prev, [key]: String(next) }));
+  };
+
+  const isDefaultWidths =
+    resolvedWidths.compact === DEFAULT_CONTENT_WIDTHS.compact &&
+    resolvedWidths.normal === DEFAULT_CONTENT_WIDTHS.normal &&
+    resolvedWidths.wide === DEFAULT_CONTENT_WIDTHS.wide;
+
+  const resetWidths = () => {
+    onChange({ contentWidths: { ...DEFAULT_CONTENT_WIDTHS } });
+    setWidthDrafts({
+      compact: String(DEFAULT_CONTENT_WIDTHS.compact),
+      normal: String(DEFAULT_CONTENT_WIDTHS.normal),
+      wide: "",
+    });
+  };
   const markdownFont: "mono" | "sans" = settings.markdownFont ?? "mono";
   const plainTextWrap = settings.plainTextWrap ?? true;
   const showRecent = settings.showRecentFiles ?? true;
@@ -274,8 +344,10 @@ export default function SettingsView({
             title="返回 (Esc)"
             aria-label="返回"
           >
-            ← 返回
+            <Icon name="arrowLeft" size={15} />
+            <span>返回</span>
           </button>
+          <div className="settings-side-sep" />
           <nav className="settings-nav">
             {NAV.map((n) => (
               <button
@@ -295,7 +367,7 @@ export default function SettingsView({
           <Section title="通用">
             <Row
               title="启动时"
-              desc="继续上一个会话会恢复上次打开的标签；启动新会话则每次从空白开始（未保存的修改在关闭时仍会提示保存）"
+              desc="重启后恢复上次打开的标签，或每次从空白页开始"
             >
               <Segmented<"restore" | "fresh">
                 value={restoreSession ? "restore" : "fresh"}
@@ -306,7 +378,7 @@ export default function SettingsView({
                 ]}
               />
             </Row>
-            <Row title="启动文件夹" desc="启动时左侧文件树自动打开的目录；固定模式使用下方指定的文件夹">
+            <Row title="启动文件夹" desc="启动时左侧文件树自动打开的目录">
               <Segmented<"last" | "fixed" | "none">
                 value={startupFolder}
                 onChange={(v) => onChange({ startupFolder: v })}
@@ -320,27 +392,27 @@ export default function SettingsView({
             {startupFolder === "fixed" && (
               <Row
                 title="固定文件夹"
-                desc={startupFolderPath || "尚未选择文件夹（选择后将在启动时生效）"}
+                desc={startupFolderPath || "尚未选择文件夹"}
               >
                 <button className="toolbar-btn" onClick={() => void pickStartupFolder()}>
                   选择文件夹
                 </button>
               </Row>
             )}
-            <Row title="默认打开模式" desc="打开 Markdown 文件时的初始视图（纯文本文件始终为编辑）">
+            <Row title="默认打开模式" desc="打开已有文档时的默认视图，新建文档始终进入编辑">
               <Segmented<OpenMode>
                 value={defaultOpenMode}
                 onChange={(v) => onChange({ defaultOpenMode: v })}
                 options={[
-                  { value: "read", label: "阅读" },
+                  { value: "read", label: "预览" },
                   { value: "edit", label: "编辑" },
                 ]}
               />
             </Row>
-            <Row title="显示最近打开" desc="在欢迎页展示最近打开的文件记录，关闭后仅隐藏列表，不删除记录">
+            <Row title="显示最近打开" desc="在欢迎页与快捷切换中展示最近打开的文件，关闭后仅隐藏不删除">
               <Toggle checked={showRecent} onChange={(v) => onChange({ showRecentFiles: v })} />
             </Row>
-            <Row title="最近打开记录" desc="清除后不可恢复，快速切换里的历史也会一并清空">
+            <Row title="最近打开记录" desc="清空所有最近打开历史，清除后不可恢复">
               <button
                 className="toolbar-btn danger"
                 onClick={onClearRecent}
@@ -354,7 +426,7 @@ export default function SettingsView({
 
         {section === "appearance" && (
           <Section title="外观">
-            <Row title="主题" desc="跟随系统或手动指定亮暗模式">
+            <Row title="主题" desc="跟随系统外观或手动切换亮暗主题">
               <Segmented<Theme>
                 value={theme}
                 onChange={(v) => onChange({ theme: v })}
@@ -365,7 +437,7 @@ export default function SettingsView({
                 ]}
               />
             </Row>
-            <Row title="Markdown 阅读字体" desc="切换预览模式正文字体（代码块始终为等宽字体）">
+            <Row title="Markdown 阅读字体" desc="设置预览模式正文字体，代码块始终保持等宽">
               <Segmented<"mono" | "sans">
                 value={markdownFont}
                 onChange={(v) => onChange({ markdownFont: v })}
@@ -380,10 +452,10 @@ export default function SettingsView({
 
         {section === "editor" && (
           <Section title="编辑器">
-            <Row title="显示行号" desc="源码编辑时在左侧显示行号">
+            <Row title="显示行号" desc="编辑源码时在左侧显示行号">
               <Toggle checked={lineNumbers} onChange={(v) => onChange({ lineNumbers: v })} />
             </Row>
-            <Row title="Tab 宽度" desc="按 Tab 键插入的空格数">
+            <Row title="Tab 宽度" desc="按下 Tab 键时缩进的空格数">
               <Segmented<TabSize>
                 value={tabSizeValue}
                 onChange={(v) => onChange({ tabSize: Number(v) })}
@@ -393,10 +465,10 @@ export default function SettingsView({
                 ]}
               />
             </Row>
-            <Row title="自动换行" desc="超出窗口宽度时自动折行（关闭则横向滚动）">
+            <Row title="自动换行" desc="超出窗口宽度时自动折行，关闭则横向滚动">
               <Toggle checked={editorWrap} onChange={(v) => onChange({ editorWrap: v })} />
             </Row>
-            <Row title="内容宽度" desc="宽屏模式会尽量占满可用空间，适合长代码；窄屏模式保持居中窄栏">
+            <Row title="内容宽度" desc="切换正文与编辑区的排版宽度，宽屏适合长代码与大表格">
               <Segmented<ContentWidth>
                 value={contentWidth}
                 onChange={(v) => onChange({ contentWidth: v })}
@@ -407,12 +479,59 @@ export default function SettingsView({
                 ]}
               />
             </Row>
+            <Row title="内容宽度数值" desc="各模式的最大宽度，宽屏留空或填 0 表示铺满">
+              <div className="settings-width-inputs">
+                <label className="settings-width-field">
+                  <span>紧凑</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="settings-input settings-width-input"
+                    value={widthDrafts.compact}
+                    onChange={(e) => handleWidthInput("compact", e.target.value)}
+                    onBlur={() => handleWidthBlur("compact")}
+                  />
+                </label>
+                <label className="settings-width-field">
+                  <span>正常</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    className="settings-input settings-width-input"
+                    value={widthDrafts.normal}
+                    onChange={(e) => handleWidthInput("normal", e.target.value)}
+                    onBlur={() => handleWidthBlur("normal")}
+                  />
+                </label>
+                <label className="settings-width-field">
+                  <span>宽屏</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="不限"
+                    className="settings-input settings-width-input"
+                    value={widthDrafts.wide}
+                    onChange={(e) => handleWidthInput("wide", e.target.value)}
+                    onBlur={() => handleWidthBlur("wide")}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="settings-width-reset"
+                  disabled={isDefaultWidths}
+                  onClick={resetWidths}
+                  title="恢复默认（680 / 900 / 不限）"
+                >
+                  重置
+                </button>
+              </div>
+            </Row>
           </Section>
         )}
 
         {section === "files" && (
           <Section title="文件">
-            <Row title="新建文件默认类型" desc="点击「新建」时创建的文档类型">
+            <Row title="新建文件默认类型" desc="新建空白文档时的默认格式">
               <Segmented<NewType>
                 value={newFileType}
                 onChange={(v) => onChange({ newFileType: v })}
@@ -422,14 +541,14 @@ export default function SettingsView({
                 ]}
               />
             </Row>
-            <Row title="纯文本视图换行" desc="非 Markdown 文件在阅读视图自动折行（关闭则横向滚动）">
+            <Row title="纯文本视图换行" desc="普通文本在预览模式下自动折行，关闭则横向滚动">
               <Toggle checked={plainTextWrap} onChange={(v) => onChange({ plainTextWrap: v })} />
             </Row>
             {isMac && (
               <>
                 <Row
                   title="Finder 右键「新建文件」"
-                  desc="在 Finder 右键菜单加入「新建文本 / Markdown」（通过快速操作实现）"
+                  desc="在访达右键菜单的快速操作中加入新建文档入口"
                 >
                   <Toggle
                     checked={menuOn}
@@ -462,8 +581,7 @@ export default function SettingsView({
                   </div>
                 </Row>
                 <div className="settings-hint">
-                  该功能出现在 Finder 右键的「快速操作」中（macOS 无原生顶层「新建文件」）。
-                  首次使用需到「系统设置 → 隐私与安全 → 扩展 → 访达」勾选启用对应项目。
+                  macOS 需通过访达右键的快速操作触发，首次使用请在系统设置的隐私与安全扩展中勾选访达
                 </div>
               </>
             )}
@@ -474,7 +592,7 @@ export default function SettingsView({
           <Section title="图床">
             <Row
               title="启用图床"
-              desc="粘贴图片时自动上传到图床；未启用则保存到文档旁 assets/ 目录"
+              desc="粘贴图片时自动上传至图床，未启用则保存在文档旁的 assets 目录"
             >
               <Toggle
                 checked={imageHost.enabled}
@@ -523,7 +641,7 @@ export default function SettingsView({
                     onChange={(e) => updateImageHost({ secretKey: e.target.value })}
                   />
                 </Row>
-                <Row title="前缀" desc="对象前缀，例如 img/">
+                <Row title="前缀" desc="上传后的路径前缀，例如 img/">
                   <input
                     className="settings-input"
                     value={imageHost.prefix}
@@ -532,7 +650,7 @@ export default function SettingsView({
                 </Row>
                 <Row
                   title="访问域名"
-                  desc="拼到文件名前，例如 https://gudong.s3.bitiful.net/img/"
+                  desc="图片访问链接前缀，例如 https://gudong.s3.bitiful.net/img/"
                 >
                   <input
                     className="settings-input"
@@ -549,7 +667,7 @@ export default function SettingsView({
                 <div className="settings-row">
                   <div className="settings-row-text">
                     <div className="settings-row-title">连接测试</div>
-                    <div className="settings-row-desc">验证 endpoint、密钥与 bucket 是否可用</div>
+                    <div className="settings-row-desc">检测当前配置与存储桶是否可正常连接</div>
                   </div>
                   <div className="settings-row-control">
                     <button
@@ -575,12 +693,11 @@ export default function SettingsView({
               </>
             )}
 
-            <div className="settings-subhead-row">
-              <span className="settings-subhead">图床记录</span>
-              <button className="settings-link" onClick={refreshImages}>
+            <Row title="图床记录" desc="已上传到图床的图片历史">
+              <button className="toolbar-btn" onClick={refreshImages}>
                 刷新
               </button>
-            </div>
+            </Row>
             <div className="settings-image-list">
               {images.length === 0 && <div className="settings-empty">暂无上传记录</div>}
               {images.map((img) => (
@@ -615,8 +732,7 @@ export default function SettingsView({
             </div>
 
             <div className="settings-hint">
-              支持 Bitiful、Cloudflare R2、七牛、阿里 OSS 等 S3 兼容存储。
-              配置保存在 ~/.wrenmd/config.json（本地明文）。
+              支持 Bitiful、Cloudflare R2、七牛、阿里 OSS 等 S3 兼容存储，配置以明文保存在本地 ~/.wrenmd/config.json
             </div>
           </Section>
         )}
@@ -627,8 +743,8 @@ export default function SettingsView({
               <div className="settings-row-text">
                 <div className="settings-row-title">日志目录</div>
                 <div className="settings-row-desc">
-                  按天归档为 JSONL，单文件最多 {logInfo?.max_entries ?? 500} 条、保留近{" "}
-                  {logInfo?.keep_days ?? 7} 天。
+                  按天归档为 JSONL 文件，单文件最多 {logInfo?.max_entries ?? 500} 条，保留近{" "}
+                  {logInfo?.keep_days ?? 7} 天
                   {logInfo?.dir && (
                     <>
                       <br />

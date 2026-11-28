@@ -540,31 +540,45 @@
 /* 代码块一键复制 */
 .markdown-body pre .code-copy {
   position: absolute;
-  top: 0.5em;
-  right: 0.6em;
+  top: 7px;
+  right: 8px;
   z-index: 2;
-  padding: 3px 10px;
-  font-size: 0.78em;
-  font-family: inherit;
-  line-height: 1.5;
-  color: var(--md-fg-weak);
-  background: var(--md-bg);
-  border: 1px solid var(--md-border);
-  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--md-fg-faint);
+  background: transparent;
+  border: none;
+  border-radius: 5px;
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.15s ease, background 0.12s ease;
+  transition: opacity 0.15s ease, background 0.12s ease, color 0.12s ease;
   user-select: none;
 }
 
+.markdown-body pre[data-lang] .code-copy {
+  top: 2px;
+  right: 8px;
+  width: 20px;
+  height: 20px;
+}
+
 .markdown-body pre:hover .code-copy,
-.markdown-body pre .code-copy:focus-visible {
+.markdown-body pre .code-copy:focus-visible,
+.markdown-body pre .code-copy.copied {
   opacity: 1;
 }
 
 .markdown-body pre .code-copy:hover {
   background: var(--md-hover-bg);
   color: var(--md-fg);
+}
+
+.markdown-body pre .code-copy.copied {
+  color: var(--md-accent);
 }
 
 /* 图片点击查看大图 */

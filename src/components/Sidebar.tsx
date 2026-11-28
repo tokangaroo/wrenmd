@@ -8,7 +8,7 @@ import Icon from "./Icon";
 interface SidebarProps {
   root: FileEntry | null;
   currentPath: string | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, preview?: boolean) => void;
   onOpenDir: () => void;
   onCloseDir: () => void;
   /** 初始宽度（来自设置），拖动结束后通过 onWidthCommit 回写 */
@@ -33,7 +33,7 @@ interface SidebarProps {
 interface MenuState {
   x: number;
   y: number;
-  entry: FileEntry;
+  entry: FileEntry | null;
 }
 
 /** 侧边栏：文件夹浏览树（点文件 → 开 Tab；右键 → 文件操作） */
@@ -60,9 +60,17 @@ export default function Sidebar({
 
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [renaming, setRenaming] = useState<{ path: string; name: string } | null>(null);
+  const [expandCmd, setExpandCmd] = useState<{ version: number; expandAll: boolean }>({
+    version: 0,
+    expandAll: false,
+  });
   const [width, setWidth] = useState(() => clampWidth(initialWidth ?? 250));
   const widthRef = useRef(width);
   widthRef.current = width;
+
+  useEffect(() => {
+    setExpandCmd({ version: 0, expandAll: false });
+  }, [root?.path]);
   // 只在「设置异步加载完成」时应用一次初始宽度；用户已开始拖动则不再覆盖
   const appliedWidthRef = useRef(false);
 
@@ -117,6 +125,11 @@ export default function Sidebar({
     onToast("已复制路径");
   };
 
+  const copyName = (entry: FileEntry) => {
+    navigator.clipboard.writeText(entry.name);
+    onToast(entry.isDir ? "已复制文件夹名" : "已复制文件名");
+  };
+
   const handleRename = async (entry: FileEntry, newName: string) => {
     const name = newName.trim();
     if (!name || name === entry.name) return;
@@ -166,6 +179,7 @@ export default function Sidebar({
   const fileMenu = (entry: FileEntry) => [
     { label: "打开", onClick: () => onOpenFile(entry.path) },
     { label: isMac ? "在 Finder 中显示" : "在资源管理器中显示", onClick: () => onReveal(entry.path) },
+    { label: "复制文件名", onClick: () => copyName(entry) },
     { label: "复制路径", onClick: () => copyPath(entry) },
     { label: "重命名", onClick: () => setRenaming({ path: entry.path, name: entry.name }) },
     { label: "separator", separator: true, onClick: () => {} },
@@ -183,11 +197,40 @@ export default function Sidebar({
       } },
     { label: "separator", separator: true, onClick: () => {} },
     { label: isMac ? "在 Finder 中显示" : "在资源管理器中显示", onClick: () => onReveal(entry.path) },
+    { label: "复制文件夹名", onClick: () => copyName(entry) },
     { label: "复制路径", onClick: () => copyPath(entry) },
     { label: "重命名", onClick: () => setRenaming({ path: entry.path, name: entry.name }) },
     { label: "separator", separator: true, onClick: () => {} },
     { label: "删除", danger: true, onClick: () => handleDelete(entry) },
   ];
+
+  const emptyMenu = () =>
+    root
+      ? [
+          {
+            label: "新建文件",
+            onClick: async () => {
+              const name = await askPrompt("新文件名：", { defaultValue: "未命名" });
+              if (name) handleNewFile(root.path, name);
+            },
+          },
+          {
+            label: "新建文件夹",
+            onClick: async () => {
+              const name = await askPrompt("新文件夹名：", { defaultValue: "新建文件夹" });
+              if (name) handleNewDir(root.path, name);
+            },
+          },
+          { label: "separator", separator: true, onClick: () => {} },
+          { label: isMac ? "在 Finder 中显示" : "在资源管理器中显示", onClick: () => onReveal(root.path) },
+          { label: "复制文件夹名", onClick: () => copyName(root) },
+          { label: "复制路径", onClick: () => copyPath(root) },
+          { label: "separator", separator: true, onClick: () => {} },
+          { label: "刷新", onClick: onRefresh },
+          { label: "打开其他文件夹…", onClick: onOpenDir },
+          { label: "关闭文件夹", onClick: onCloseDir },
+        ]
+      : [{ label: "打开文件夹…", onClick: onOpenDir }];
 
   const handleContextMenu = (e: React.MouseEvent, entry: FileEntry) => {
     e.preventDefault();
@@ -197,7 +240,14 @@ export default function Sidebar({
 
   return (
     <div className="sidebar" style={{ width }}>
-      <div className={`sidebar-tree${root ? "" : " empty"}`}>
+      <div
+        className={`sidebar-tree${root ? "" : " empty"}`}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setMenu({ x: e.clientX, y: e.clientY, entry: null });
+        }}
+      >
         {root ? (
           <TreeNode
             entry={root}
@@ -206,6 +256,7 @@ export default function Sidebar({
             onOpenFile={onOpenFile}
             onContextMenu={handleContextMenu}
             renaming={renaming}
+            expandCmd={expandCmd}
             onRenameEnd={handleRename}
             onRenameCancel={() => setRenaming(null)}
           />
@@ -220,6 +271,15 @@ export default function Sidebar({
         </span>
         <button className="icon-btn" title="打开文件夹" aria-label="打开文件夹" onClick={onOpenDir}>
           <Icon name="folder" size={15} />
+        </button>
+        <button
+          className="icon-btn"
+          title={expandCmd.expandAll ? "全部折叠" : "全部展开"}
+          aria-label={expandCmd.expandAll ? "全部折叠" : "全部展开"}
+          onClick={() => setExpandCmd((c) => ({ version: c.version + 1, expandAll: !c.expandAll }))}
+          disabled={!root}
+        >
+          <Icon name={expandCmd.expandAll ? "collapseAll" : "expandAll"} size={15} />
         </button>
         <button className="icon-btn" title="刷新" aria-label="刷新" onClick={onRefresh} disabled={!root}>
           <Icon name="refresh" size={15} />
@@ -249,7 +309,13 @@ export default function Sidebar({
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
-          items={menu.entry.isDir ? dirMenu(menu.entry) : fileMenu(menu.entry)}
+          items={
+            menu.entry
+              ? menu.entry.isDir
+                ? dirMenu(menu.entry)
+                : fileMenu(menu.entry)
+              : emptyMenu()
+          }
         />
       )}
     </div>
@@ -260,9 +326,10 @@ interface TreeNodeProps {
   entry: FileEntry;
   depth: number;
   currentPath: string | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, preview?: boolean) => void;
   onContextMenu: (e: React.MouseEvent, entry: FileEntry) => void;
   renaming: { path: string; name: string } | null;
+  expandCmd: { version: number; expandAll: boolean };
   onRenameEnd: (entry: FileEntry, name: string) => void;
   onRenameCancel: () => void;
 }
@@ -274,6 +341,7 @@ function TreeNode({
   onOpenFile,
   onContextMenu,
   renaming,
+  expandCmd,
   onRenameEnd,
   onRenameCancel,
 }: TreeNodeProps) {
@@ -282,17 +350,27 @@ function TreeNode({
   const isActive = currentPath === entry.path;
   const isRenaming = renaming?.path === entry.path;
 
+  useEffect(() => {
+    if (expandCmd.version === 0 || !isDir) return;
+    setOpen(depth === 0 ? true : expandCmd.expandAll);
+  }, [expandCmd, depth, isDir]);
+
   const handleClick = () => {
     if (isDir) setOpen((o) => !o);
-    else onOpenFile(entry.path);
+    else onOpenFile(entry.path, true);
+  };
+
+  const handleDoubleClick = () => {
+    if (!isDir) onOpenFile(entry.path, false);
   };
 
   return (
     <div>
       <div
-        className={`tree-node${isActive ? " active" : ""}`}
+        className={`tree-node${isActive ? " active" : ""}${isDir ? " dir" : ""}`}
         style={{ paddingLeft: 6 }}
         onClick={handleClick}
+        onDoubleClick={handleDoubleClick}
         onContextMenu={(e) => onContextMenu(e, entry)}
         title={entry.path}
       >
@@ -336,6 +414,7 @@ function TreeNode({
               onOpenFile={onOpenFile}
               onContextMenu={onContextMenu}
               renaming={renaming}
+              expandCmd={expandCmd}
               onRenameEnd={onRenameEnd}
               onRenameCancel={onRenameCancel}
             />

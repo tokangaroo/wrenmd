@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 /* 自定义模态，替代浏览器原生 prompt()/confirm()。
-   复用 App.css 的 .modal-mask / .modal 样式，视觉与设置弹窗统一。
-   Esc 在 capture 阶段监听并 stopImmediatePropagation，避免穿透关闭下层设置页或浮层。 */
+   采用 Obsidian 风格一体化卡片：顶部加粗标题 + 右上角关闭按钮、中间正文/输入框、右下角操作按钮。 */
 
 function useEscapeClose(onClose: () => void) {
   useEffect(() => {
@@ -18,7 +17,59 @@ function useEscapeClose(onClose: () => void) {
   }, [onClose]);
 }
 
+function splitMessage(message: string): { main: string; sub?: string } {
+  const idx = message.indexOf("\n");
+  if (idx < 0) return { main: message };
+  return {
+    main: message.slice(0, idx),
+    sub: message.slice(idx + 1).trim() || undefined,
+  };
+}
+
+function inferConfirmTitle(confirmText: string, danger?: boolean): string {
+  if (confirmText === "删除") return "删除确认";
+  if (confirmText === "清除") return "清除确认";
+  if (confirmText === "重新加载") return "文件已修改";
+  if (confirmText === "关闭") return "关闭确认";
+  return danger ? "危险操作确认" : "确认操作";
+}
+
+function DialogShell({
+  onClose,
+  title,
+  children,
+  footer,
+}: {
+  onClose: () => void;
+  title: string;
+  children: ReactNode;
+  footer: ReactNode;
+}) {
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div className="modal dialog-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="dialog-header">
+          <div className="dialog-heading">{title}</div>
+          <button
+            type="button"
+            className="dialog-close"
+            aria-label="关闭"
+            onClick={onClose}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+              <path d="M4 4l8 8M12 4l-8 8" />
+            </svg>
+          </button>
+        </div>
+        <div className="dialog-body">{children}</div>
+        <div className="dialog-footer">{footer}</div>
+      </div>
+    </div>
+  );
+}
+
 interface ConfirmProps {
+  title?: string;
   message: string;
   confirmText?: string;
   cancelText?: string;
@@ -28,6 +79,7 @@ interface ConfirmProps {
 }
 
 export function ConfirmDialog({
+  title,
   message,
   confirmText = "确定",
   cancelText = "取消",
@@ -36,13 +88,15 @@ export function ConfirmDialog({
   onClose,
 }: ConfirmProps) {
   useEscapeClose(onClose);
+  const { main, sub } = splitMessage(message);
 
   return (
-    <div className="modal-mask" onClick={onClose}>
-      <div className="modal dialog-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-title">{message}</div>
-        <div className="modal-footer" style={{ gap: 8 }}>
-          <button className="toolbar-btn" onClick={onClose}>
+    <DialogShell
+      onClose={onClose}
+      title={title ?? inferConfirmTitle(confirmText, danger)}
+      footer={
+        <>
+          <button className="toolbar-btn dialog-btn-secondary" onClick={onClose}>
             {cancelText}
           </button>
           <button
@@ -52,15 +106,19 @@ export function ConfirmDialog({
           >
             {confirmText}
           </button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <div className="dialog-text">{main}</div>
+      {sub && <div className="dialog-desc">{sub}</div>}
+    </DialogShell>
   );
 }
 
 export type SaveChoice = "save" | "discard" | "cancel";
 
 interface SaveConfirmProps {
+  title?: string;
   message: string;
   saveText?: string;
   discardText?: string;
@@ -68,33 +126,39 @@ interface SaveConfirmProps {
   onChoice: (choice: SaveChoice) => void;
 }
 
-/** 三态保存确认：保存 / 不保存 / 取消。Esc 与点击遮罩统一返回 cancel（绝不误丢修改）。 */
+/** 三态保存确认：是（保存）/ 否（不保存）/ 取消。Esc、右上角 × 与点击遮罩统一返回 cancel（绝不误丢修改）。 */
 export function SaveConfirmDialog({
+  title = "保存更改",
   message,
-  saveText = "保存",
-  discardText = "不保存",
+  saveText = "是",
+  discardText = "否",
   cancelText = "取消",
   onChoice,
 }: SaveConfirmProps) {
   useEscapeClose(() => onChoice("cancel"));
+  const { main, sub } = splitMessage(message);
 
   return (
-    <div className="modal-mask" onClick={() => onChoice("cancel")}>
-      <div className="modal dialog-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-title">{message}</div>
-        <div className="modal-footer" style={{ gap: 8 }}>
-          <button className="toolbar-btn" onClick={() => onChoice("cancel")}>
-            {cancelText}
-          </button>
-          <button className="toolbar-btn danger" onClick={() => onChoice("discard")}>
-            {discardText}
-          </button>
+    <DialogShell
+      onClose={() => onChoice("cancel")}
+      title={title}
+      footer={
+        <>
           <button className="toolbar-btn active" onClick={() => onChoice("save")} autoFocus>
             {saveText}
           </button>
-        </div>
-      </div>
-    </div>
+          <button className="toolbar-btn dialog-btn-secondary" onClick={() => onChoice("discard")}>
+            {discardText}
+          </button>
+          <button className="toolbar-btn dialog-btn-secondary" onClick={() => onChoice("cancel")}>
+            {cancelText}
+          </button>
+        </>
+      }
+    >
+      <div className="dialog-text">{main}</div>
+      <div className="dialog-desc">{sub ?? "如果不保存，最近的修改将会丢失。"}</div>
+    </DialogShell>
   );
 }
 
@@ -138,31 +202,33 @@ export function PromptDialog({
   const submit = () => onConfirm(value.trim());
 
   return (
-    <div className="modal-mask" onClick={onClose}>
-      <div className="modal dialog-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-title">{message}</div>
-        <input
-          ref={inputRef}
-          className="prompt-input"
-          value={value}
-          placeholder={placeholder}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              submit();
-            }
-          }}
-        />
-        <div className="modal-footer" style={{ gap: 8 }}>
-          <button className="toolbar-btn" onClick={onClose}>
+    <DialogShell
+      onClose={onClose}
+      title={message.replace(/[：:]\s*$/, "")}
+      footer={
+        <>
+          <button className="toolbar-btn dialog-btn-secondary" onClick={onClose}>
             取消
           </button>
           <button className="toolbar-btn active" onClick={submit}>
             确定
           </button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <input
+        ref={inputRef}
+        className="prompt-input"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submit();
+          }
+        }}
+      />
+    </DialogShell>
   );
 }
