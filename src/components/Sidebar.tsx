@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DocKind, FileEntry } from "../types";
 import { api } from "../lib/tauri";
 import { isMac } from "../lib/platform";
+import { fileIcon } from "../lib/fileTypes";
 import { extractMarkdownOutline, type OutlineItem } from "../lib/markdown";
 import ContextMenu from "./ContextMenu";
-import Icon from "./Icon";
+import { IconArrowDown, IconArrowUp, IconChevronRight, IconFoldDown, IconFoldUp, IconFolder, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
 
 interface SidebarProps {
   root: FileEntry | null;
@@ -479,7 +480,7 @@ export default function Sidebar({
       </div>
 
       <div className="sidebar-search">
-        <Icon name="search" size={13} className="sidebar-search-icon" />
+        <IconSearch size={13} className="sidebar-search-icon" />
         <input
           type="text"
           className="sidebar-search-input"
@@ -500,7 +501,7 @@ export default function Sidebar({
             aria-label="清空搜索"
             onClick={() => setSearchQuery("")}
           >
-            <Icon name="close" size={11} />
+            <IconX size={11} />
           </button>
         )}
       </div>
@@ -542,7 +543,7 @@ export default function Sidebar({
               {root ? root.name : "未打开文件夹"}
             </span>
             <button className="icon-btn" title="打开文件夹" aria-label="打开文件夹" onClick={onOpenDir}>
-              <Icon name="folder" size={15} />
+              <IconFolder size={15} />
             </button>
             <button
               className="icon-btn"
@@ -551,10 +552,10 @@ export default function Sidebar({
               onClick={toggleExpandAll}
               disabled={!root}
             >
-              <Icon name={allExpanded ? "collapseAll" : "expandAll"} size={15} />
+              {allExpanded ? <IconFoldDown size={15} /> : <IconFoldUp size={15} />}
             </button>
             <button className="icon-btn" title="刷新" aria-label="刷新" onClick={onRefresh} disabled={!root}>
-              <Icon name="refresh" size={15} />
+              <IconRefresh size={15} />
             </button>
             <button
               className="icon-btn"
@@ -563,7 +564,7 @@ export default function Sidebar({
               onClick={onCloseDir}
               disabled={!root}
             >
-              <Icon name="close" size={15} />
+              <IconX size={15} />
             </button>
           </div>
         </>
@@ -606,7 +607,7 @@ export default function Sidebar({
               onClick={toggleExpandAllOutline}
               disabled={collapsibleOutlineLines.length === 0}
             >
-              <Icon name={outlineCollapsedAny ? "expandAll" : "collapseAll"} size={15} />
+              {outlineCollapsedAny ? <IconFoldUp size={15} /> : <IconFoldDown size={15} />}
             </button>
             <button
               className="icon-btn"
@@ -618,7 +619,7 @@ export default function Sidebar({
               }}
               disabled={!activeName}
             >
-              <Icon name="arrowUp" size={15} />
+              <IconArrowUp size={15} />
             </button>
             <button
               className="icon-btn"
@@ -631,7 +632,7 @@ export default function Sidebar({
               }}
               disabled={!activeName}
             >
-              <Icon name="arrowDown" size={15} />
+              <IconArrowDown size={15} />
             </button>
           </div>
         </>
@@ -697,7 +698,7 @@ function OutlineTreeNode({
             onToggle(node.line);
           }}
         >
-          <Icon name="chevronRight" size={12} />
+          <IconChevronRight size={12} />
         </span>
         <span className="name">{node.text}</span>
         <span className="tree-stat">H{node.level}</span>
@@ -774,10 +775,10 @@ function TreeNode({
         title={entry.path}
       >
         <span className={`arrow${isDir ? "" : " placeholder"}${open ? " open" : ""}`}>
-          <Icon name="chevronRight" size={12} />
+          <IconChevronRight size={12} />
         </span>
         <span className="icon">
-          <Icon name={isDir ? "folder" : "file"} size={14} />
+          {isDir ? <IconFolder size={14} /> : (() => { const F = fileIcon(entry.name); return <F size={14} />; })()}
         </span>
         {isRenaming ? (
           <input
@@ -814,8 +815,9 @@ function TreeNode({
               })()
             ) : (
               (() => {
-                const wc = isActive && activeWordCount !== undefined ? activeWordCount : entry.wordCount;
+                const wc = (isActive && activeWordCount !== undefined ? activeWordCount : entry.wordCount) as number | null | undefined;
                 if (wc === undefined) return null;
+                if (wc === null) return <span className="tree-stat">/</span>;
                 return <span className="tree-stat">{wc}w</span>;
               })()
             )}

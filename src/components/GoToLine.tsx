@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import Icon from "./Icon";
+import { IconFileText } from "@tabler/icons-react";
 
 interface Props {
   totalLines: number;
@@ -52,7 +52,7 @@ export default function GoToLine({ totalLines, onJump, onClose }: Props) {
   return (
     <div className="goto-line" ref={boxRef}>
       <div className="goto-line-box">
-        <Icon name="log" size={14} />
+        <IconFileText size={14} />
         <input
           ref={inputRef}
           value={value}

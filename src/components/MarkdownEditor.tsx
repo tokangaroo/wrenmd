@@ -32,21 +32,56 @@ import {
   indentUnit,
   syntaxHighlighting,
   syntaxTree,
-  defaultHighlightStyle,
+  HighlightStyle,
 } from "@codemirror/language";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { tags } from "@lezer/highlight";
 import { resolveLanguageExtension } from "../lib/editorLanguages";
 import { findDeclaration, wordAt } from "../lib/gotoSymbol";
 
-const lightTheme = EditorView.theme({
-  "&": { backgroundColor: "#ffffff", color: "#1c1917" },
-  ".cm-content": { caretColor: "#d97706" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-    { backgroundColor: "rgba(245, 158, 11, 0.2) !important" },
-  ".cm-gutters": { backgroundColor: "#fafaf9", color: "#a8a29e", border: "none" },
-  ".cm-activeLine": { backgroundColor: "rgba(0,0,0,0.03)" },
-  ".cm-activeLineGutter": { backgroundColor: "rgba(0,0,0,0.04)" },
+/* 编辑器主题：全部引用界面层 token，浅深随 data-theme 自动切换。
+   行号 / 活动行 / 选区等已由 App.css 的 .edit-container 规则用 --ui-* 统一管理。 */
+const editorTheme = EditorView.theme({
+  "&": { backgroundColor: "var(--ui-bg)", color: "var(--ui-fg)" },
+  ".cm-content": { caretColor: "var(--ui-accent)" },
+  ".cm-gutters": { backgroundColor: "transparent", color: "var(--ui-fg-muted)", border: "none" },
+  ".cm-activeLine": { backgroundColor: "var(--ui-hover)" },
+  ".cm-activeLineGutter": { backgroundColor: "transparent" },
 });
+
+/* 语法高亮：引用 tokens.css 的 --hlj-*（与预览区代码高亮同一套 GitHub 配色），浅深自动切换 */
+const appHighlightStyle = HighlightStyle.define([
+  { tag: tags.heading, fontWeight: "700" },
+  { tag: tags.strong, fontWeight: "700" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strikethrough, textDecoration: "line-through" },
+  { tag: tags.link, color: "var(--ui-accent)" },
+  { tag: tags.url, color: "var(--ui-accent)" },
+  { tag: tags.quote, color: "var(--ui-fg-muted)" },
+  { tag: tags.contentSeparator, color: "var(--ui-fg-faint)" },
+  { tag: tags.processingInstruction, color: "var(--ui-fg-faint)" },
+  { tag: tags.meta, color: "var(--ui-fg-faint)" },
+  { tag: tags.keyword, color: "var(--hlj-keyword)" },
+  { tag: tags.self, color: "var(--hlj-keyword)" },
+  { tag: tags.tagName, color: "var(--hlj-keyword)" },
+  { tag: tags.operator, color: "var(--hlj-keyword)" },
+  { tag: tags.string, color: "var(--hlj-string)" },
+  { tag: tags.regexp, color: "var(--hlj-string)" },
+  { tag: tags.special(tags.string), color: "var(--hlj-string)" },
+  { tag: tags.escape, color: "var(--hlj-meta)" },
+  { tag: tags.number, color: "var(--hlj-number)" },
+  { tag: tags.bool, color: "var(--hlj-number)" },
+  { tag: tags.null, color: "var(--hlj-number)" },
+  { tag: tags.comment, color: "var(--hlj-comment)", fontStyle: "italic" },
+  { tag: tags.typeName, color: "var(--hlj-type)" },
+  { tag: tags.className, color: "var(--hlj-type)" },
+  { tag: tags.namespace, color: "var(--hlj-type)" },
+  { tag: tags.attributeName, color: "var(--hlj-attr)" },
+  { tag: tags.propertyName, color: "var(--hlj-attr)" },
+  { tag: tags.macroName, color: "var(--hlj-title)" },
+  { tag: tags.function(tags.variableName), color: "var(--hlj-title)" },
+  { tag: tags.definition(tags.variableName), color: "var(--hlj-title)" },
+  { tag: tags.standard(tags.variableName), color: "var(--hlj-builtin)" },
+]);
 
 function buildMarkdownCodeDecorations(view: EditorView): DecorationSet {
   const doc = view.state.doc;
@@ -634,7 +669,6 @@ function createSmartListIndentExtension(tabSize: number, indentWithTabs: boolean
 
 interface Props {
   value: string;
-  theme: "light" | "dark";
   onChange: (value: string) => void;
   /** 语言模式：md 加载 Markdown，text 为纯文本，其余按扩展名高亮 */
   language?: string;
@@ -676,7 +710,6 @@ interface Props {
 
 export default function MarkdownEditor({
   value,
-  theme,
   onChange,
   onScroller,
   editorRef,
@@ -699,7 +732,6 @@ export default function MarkdownEditor({
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const themeComp = useRef(new Compartment());
   const langComp = useRef(new Compartment());
   const mdCodeComp = useRef(new Compartment());
   const indentGuidesComp = useRef(new Compartment());
@@ -743,7 +775,7 @@ export default function MarkdownEditor({
         drawSelection(),
         indentOnInput(),
         bracketMatching(),
-        syntaxHighlighting(defaultHighlightStyle),
+        syntaxHighlighting(appHighlightStyle),
         highlightActiveLine(),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
         tabSizeComp.current.of([
@@ -820,7 +852,7 @@ export default function MarkdownEditor({
             return true;
           },
         }),
-        themeComp.current.of(theme === "dark" ? oneDark : lightTheme),
+        editorTheme,
       ],
     });
 
@@ -856,12 +888,6 @@ export default function MarkdownEditor({
       viewRef.current = null;
     };
   }, []);
-
-  useEffect(() => {
-    viewRef.current?.dispatch({
-      effects: themeComp.current.reconfigure(theme === "dark" ? oneDark : lightTheme),
-    });
-  }, [theme]);
 
   useEffect(() => {
     viewRef.current?.dispatch({

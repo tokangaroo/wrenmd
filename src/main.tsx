@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { isWindows } from "./lib/platform";
+import "./styles/tokens.css";
 import "./styles/markdown.css";
 
 // 平台 class：CSS 按 .platform-windows 分支（标题栏、字体渲染补偿等）

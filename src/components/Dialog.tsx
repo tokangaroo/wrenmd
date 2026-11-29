@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { IconX } from "@tabler/icons-react";
 
 /* 自定义模态，替代浏览器原生 prompt()/confirm()。
    采用 Obsidian 风格一体化卡片：顶部加粗标题 + 右上角关闭按钮、中间正文/输入框、右下角操作按钮。 */
@@ -56,9 +57,7 @@ function DialogShell({
             aria-label="关闭"
             onClick={onClose}
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
+            <IconX size={14} />
           </button>
         </div>
         <div className="dialog-body">{children}</div>

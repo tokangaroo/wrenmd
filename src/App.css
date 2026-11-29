@@ -315,12 +315,11 @@ body.sidebar-resizing {
 }
 
 .tree-node.dir .icon {
-  color: var(--ui-accent);
-  opacity: 0.85;
+  color: var(--ui-fg-muted);
 }
 
 .tree-node.dir .icon svg {
-  fill: var(--ui-accent-soft);
+  fill: var(--ui-selected);
 }
 
 .tree-node .name {
@@ -531,7 +530,7 @@ body.sidebar-resizing {
 }
 
 .csv-table tbody tr.selected {
-  background: var(--ui-accent-soft);
+  background: var(--ui-selected);
 }
 
 .csv-rowno {
@@ -646,7 +645,7 @@ thead .csv-rowno {
   background: var(--ui-bg);
   border: 1px solid var(--ui-border);
   border-radius: 9px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--ui-shadow-md);
   padding: 5px;
   z-index: 2000;
   animation: menuIn 0.09s ease-out;
@@ -679,7 +678,7 @@ thead .csv-rowno {
 }
 
 .context-menu .menu-item:hover {
-  background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  background: var(--ui-selected);
 }
 
 .context-menu .menu-item.danger {
@@ -687,7 +686,7 @@ thead .csv-rowno {
 }
 
 .context-menu .menu-item.danger:hover {
-  background: color-mix(in srgb, var(--ui-danger) 12%, transparent);
+  background: var(--ui-danger-soft);
 }
 
 .context-menu .menu-sep {
@@ -750,7 +749,7 @@ thead .csv-rowno {
   background: var(--ui-accent-soft);
   border-color: var(--ui-accent);
   color: var(--ui-accent);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--ui-shadow-sm);
 }
 
 .content-width-option.active:hover {
@@ -813,7 +812,7 @@ thead .csv-rowno {
 }
 
 .edit-container .cm-selectionBackground {
-  background: color-mix(in srgb, var(--ui-accent) 22%, transparent) !important;
+  background: var(--ui-selection) !important;
 }
 
 .edit-container .cm-content:first-child {
@@ -910,7 +909,7 @@ thead .csv-rowno {
 
 .edit-container .cm-line.cm-md-codeblock {
   /* 半透明底色：让底层的 .cm-selectionLayer 透出而不遮挡选区，同时保持文字位于最上层 */
-  background-color: color-mix(in srgb, var(--ui-fg) 4.5%, transparent);
+  background-color: var(--ui-code-bg);
   border-left: 1px solid var(--ui-border);
   border-right: 1px solid var(--ui-border);
   margin-left: 6px;
@@ -921,7 +920,7 @@ thead .csv-rowno {
 }
 
 .edit-container .cm-line.cm-md-codeblock.cm-activeLine {
-  background: color-mix(in srgb, var(--ui-fg) 7.5%, transparent);
+  background: var(--ui-code-bg-active);
 }
 
 .edit-container .cm-line.cm-md-codeblock-start {
@@ -939,40 +938,12 @@ thead .csv-rowno {
 }
 
 .edit-container .cm-md-inline-code {
-  background: color-mix(in srgb, var(--ui-fg) 5.5%, transparent);
+  background: var(--ui-inline-code-bg);
   border-radius: 5px;
   padding: 1px 4px;
 }
 
-/* ===== 主题变量（精简 9 色） ===== */
-:root,
-:root[data-theme="light"] {
-  --ui-bg: #ffffff;
-  --ui-bg-sub: #f7f7f5;
-  --ui-fg: #18181b;
-  --ui-fg-muted: #52525b;
-  --ui-fg-faint: #a1a1aa;
-  --ui-border: #e4e4e7;
-  --ui-hover: rgba(0, 0, 0, 0.05);
-  --ui-accent: #b45309;
-  --ui-accent-soft: rgba(180, 83, 9, 0.1);
-  --ui-danger: #dc2626;
-  --ui-code-bg: #f5f5f4;
-}
-
-:root[data-theme="dark"] {
-  --ui-bg: #141413;
-  --ui-bg-sub: #1c1b1a;
-  --ui-fg: #f4f4f5;
-  --ui-fg-muted: #a1a1aa;
-  --ui-fg-faint: #71717a;
-  --ui-border: #27272a;
-  --ui-hover: rgba(255, 255, 255, 0.06);
-  --ui-accent: #f59e0b;
-  --ui-accent-soft: rgba(245, 158, 11, 0.14);
-  --ui-danger: #ef4444;
-  --ui-code-bg: #1c1917;
-}
+/* ===== 主题变量：统一收口在 src/styles/tokens.css，此处只引用 ===== */
 
 /* 滚动条 */
 ::-webkit-scrollbar {
@@ -1001,7 +972,7 @@ thead .csv-rowno {
 .modal-mask {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.3);
+  background: var(--ui-mask);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -1016,92 +987,12 @@ thead .csv-rowno {
   background: var(--ui-bg);
   border: 1px solid var(--ui-border);
   border-radius: 12px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--ui-shadow-lg);
   padding: 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 16px;
   animation: menuIn 0.12s ease-out;
-}
-
-.modal-title {
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--ui-fg);
-  /* 多行消息均分宽度，避免末行只剩一两个字 */
-  text-wrap: balance;
-  /* 保留文案里手写的 \n（如「外部修改冲突」那条） */
-  white-space: pre-line;
-}
-
-.theme-options {
-  display: flex;
-  gap: 8px;
-}
-
-.theme-option {
-  flex: 1;
-  padding: 7px 0;
-  border: 1px solid var(--ui-border);
-  background: var(--ui-bg);
-  color: var(--ui-fg);
-  border-radius: 8px;
-  font-size: 12.5px;
-  cursor: pointer;
-  transition: all 0.12s ease;
-}
-
-.theme-option:hover {
-  background: var(--ui-hover);
-}
-
-.theme-option.active {
-  background: var(--ui-accent);
-  border-color: var(--ui-accent);
-  color: #fff;
-}
-
-.recent-list {
-  max-height: 220px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.recent-item {
-  padding: 7px 10px;
-  border-radius: 7px;
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--ui-fg);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  overflow: hidden;
-}
-
-.recent-item:hover {
-  background: var(--ui-hover);
-}
-
-.recent-path {
-  font-size: 11px;
-  color: var(--ui-fg-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.recent-empty {
-  font-size: 12.5px;
-  color: var(--ui-fg-muted);
-  padding: 10px 0;
-}
-
-.modal-footer {
-  display: flex;
-  justify-content: flex-end;
 }
 
 /* ===== 轻提示 ===== */
@@ -1116,7 +1007,7 @@ thead .csv-rowno {
   border-radius: 8px;
   padding: 7px 16px;
   font-size: 13px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  box-shadow: var(--ui-shadow-md);
   z-index: 3000;
   animation: toastIn 0.15s ease-out;
   pointer-events: none;
@@ -1220,11 +1111,11 @@ thead .csv-rowno {
 }
 
 .welcome-btn.secondary:hover {
-  background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  background: var(--ui-selected);
 }
 
 .welcome-btn kbd {
-  background: rgba(127, 127, 127, 0.16);
+  background: var(--ui-kbd-bg);
   border-radius: 5px;
   padding: 1px 7px;
   font-size: 11px;
@@ -1232,7 +1123,7 @@ thead .csv-rowno {
 }
 
 .welcome-btn.primary kbd {
-  background: rgba(255, 255, 255, 0.22);
+  background: var(--ui-kbd-bg-on-accent);
 }
 
 .welcome-recent {
@@ -1376,12 +1267,12 @@ thead .csv-rowno {
 }
 
 .win-btn:active {
-  background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  background: var(--ui-selected);
 }
 
 .win-btn.close:hover {
   background: var(--ui-danger);
-  color: #fff;
+  color: var(--ui-contrast);
 }
 
 .win-btn.close:active {
@@ -1471,7 +1362,7 @@ thead .csv-rowno {
 }
 
 .dialog-btn-secondary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  background: var(--ui-selected);
 }
 
 .prompt-input {
@@ -1493,13 +1384,13 @@ thead .csv-rowno {
 .toolbar-btn.danger {
   background: var(--ui-danger);
   border-color: var(--ui-danger);
-  color: #fff;
+  color: var(--ui-contrast);
 }
 
 .toolbar-btn.danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ui-danger) 88%, #000);
-  border-color: color-mix(in srgb, var(--ui-danger) 88%, #000);
-  color: #fff;
+  background: var(--ui-danger-hover);
+  border-color: var(--ui-danger-hover);
+  color: var(--ui-contrast);
 }
 
 /* 禁用态统一走中性灰，避免实心变体被透明度淡成浅粉底 + 近白字 */
@@ -1651,10 +1542,10 @@ thead .csv-rowno {
 .tab-close:hover {
   background: var(--ui-danger);
   border-color: var(--ui-danger);
-  color: #fff;
+  color: var(--ui-contrast);
 }
 
-/* 右下角贴边状态角标（Obsidian 风格：仅左上圆角 + 上左边框） */
+/* 右下角贴边状态角标（Obsidian 风格：仅左上圆角 + 上左边框，中性色不抢焦点） */
 .floating-stats {
   position: absolute;
   right: 0;
@@ -1663,10 +1554,10 @@ thead .csv-rowno {
   border-top-left-radius: 6px;
   font-size: 12px;
   line-height: 1.4;
-  color: var(--ui-accent);
-  background: color-mix(in srgb, var(--ui-accent) 12%, var(--ui-bg));
-  border-top: 1px solid color-mix(in srgb, var(--ui-accent) 25%, var(--ui-border));
-  border-left: 1px solid color-mix(in srgb, var(--ui-accent) 25%, var(--ui-border));
+  color: var(--ui-fg-muted);
+  background: var(--ui-bg-sub);
+  border-top: 1px solid var(--ui-border);
+  border-left: 1px solid var(--ui-border);
   white-space: nowrap;
   user-select: none;
   z-index: 4;
@@ -1674,7 +1565,7 @@ thead .csv-rowno {
 }
 
 .floating-stats:hover {
-  background: color-mix(in srgb, var(--ui-accent) 18%, var(--ui-bg));
+  background: var(--ui-hover);
 }
 
 /* 工具栏紧凑图标按钮（侧边栏 / 更多）：无填充幽灵风格 */
@@ -1698,7 +1589,7 @@ thead .csv-rowno {
 }
 
 .tb-icon.active {
-  background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  background: var(--ui-selected);
   color: var(--ui-accent);
 }
 
@@ -1723,7 +1614,7 @@ thead .csv-rowno {
 }
 
 .tb-toggle:active {
-  background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  background: var(--ui-selected);
 }
 
 /* ===== 设置页（居中模态弹窗：Obsidian / Notion 风格） ===== */
@@ -1739,7 +1630,7 @@ thead .csv-rowno {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(0, 0, 0, 0.34);
+  background: var(--ui-mask);
   backdrop-filter: blur(2px);
   animation: menuIn 0.12s ease;
 }
@@ -1752,7 +1643,7 @@ thead .csv-rowno {
   background: var(--ui-bg);
   border: 1px solid var(--ui-border);
   border-radius: 12px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--ui-shadow-lg);
   overflow: hidden;
 }
 
@@ -1827,7 +1718,7 @@ thead .csv-rowno {
 }
 
 .settings-nav-item.active {
-  background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  background: var(--ui-selected);
   color: var(--ui-accent);
   font-weight: 700;
 }
@@ -1922,40 +1813,6 @@ thead .csv-rowno {
 .settings-link:hover {
   background: var(--ui-hover);
   color: var(--ui-fg);
-}
-
-.settings-recent {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.settings-recent-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  border-radius: 6px;
-  cursor: pointer;
-  color: var(--ui-fg);
-  transition: background 0.12s ease;
-}
-
-.settings-recent-item:hover {
-  background: var(--ui-hover);
-}
-
-.settings-recent-name {
-  font-size: 13px;
-  flex-shrink: 0;
-}
-
-.settings-recent-path {
-  font-size: 11px;
-  color: var(--ui-fg-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .settings-empty {
@@ -2055,8 +1912,8 @@ thead .csv-rowno {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  background: var(--ui-contrast);
+  box-shadow: var(--ui-shadow-sm);
   transition: transform 0.16s ease;
 }
 
@@ -2159,7 +2016,7 @@ thead .csv-rowno {
   justify-content: center;
   align-items: flex-start;
   padding: 10vh 16px 0;
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--ui-mask);
 }
 
 .quick-switcher {
@@ -2168,7 +2025,7 @@ thead .csv-rowno {
   background: var(--ui-bg);
   border: 1px solid var(--ui-border);
   border-radius: 8px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--ui-shadow-lg);
   overflow: hidden;
   animation: menuIn 0.12s ease-out;
 }
@@ -2265,7 +2122,7 @@ thead .csv-rowno {
 
 .quick-switcher-item:hover,
 .quick-switcher-item.active {
-  background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  background: var(--ui-selected);
 }
 
 .quick-switcher-name {
@@ -2436,12 +2293,12 @@ thead .csv-rowno {
 }
 
 .settings-test-status.ok {
-  background: rgba(34, 197, 94, 0.14);
-  color: #16a34a;
+  background: var(--ui-success-soft);
+  color: var(--ui-success);
 }
 
 .settings-test-status.error {
-  background: color-mix(in srgb, var(--ui-danger) 12%, transparent);
+  background: var(--ui-danger-soft);
   color: var(--ui-danger);
 }
 
@@ -2523,7 +2380,7 @@ thead .csv-rowno {
   background: var(--ui-bg);
   border: 1px solid var(--ui-border);
   border-radius: 8px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--ui-shadow-lg);
   animation: menuIn 0.12s ease-out;
 }
 
@@ -2609,7 +2466,7 @@ thead .csv-rowno {
 }
 
 .search-icon-btn:hover {
-  background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  background: var(--ui-selected);
   color: var(--ui-fg);
 }
 
@@ -2617,7 +2474,7 @@ thead .csv-rowno {
   padding: 6px 10px;
   border: none;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  background: var(--ui-selected);
   color: var(--ui-fg);
   font-size: 12px;
   white-space: nowrap;
@@ -2639,24 +2496,24 @@ thead .csv-rowno {
 
 /* 编辑模式：CodeMirror 命中高亮（琥珀系，当前项更深） */
 .cm-content .cm-searchMatch {
-  background: color-mix(in srgb, var(--ui-accent) 18%, transparent);
+  background: var(--ui-accent-hit);
   border-radius: 2px;
 }
 
 .cm-content .cm-searchMatch-selected {
-  background: color-mix(in srgb, var(--ui-accent) 36%, transparent);
-  outline: 1px solid color-mix(in srgb, var(--ui-accent) 55%, transparent);
+  background: var(--ui-accent-hit-strong);
+  outline: 1px solid var(--ui-accent-hit-outline);
 }
 
 /* 预览模式：mark 命中高亮 */
 mark.search-hit {
-  background: color-mix(in srgb, var(--ui-accent) 18%, transparent);
+  background: var(--ui-accent-hit);
   color: inherit;
   border-radius: 2px;
 }
 
 mark.search-hit.search-hit-current {
-  background: color-mix(in srgb, var(--ui-accent) 36%, transparent);
+  background: var(--ui-accent-hit-strong);
 }
 
 /* 展开替换按钮：独立在最左，箭头指右（展开后转下）；替换行缩进对齐查找框 */
@@ -2681,7 +2538,7 @@ mark.search-hit.search-hit-current {
   background: var(--ui-bg);
   border: 1px solid var(--ui-border);
   border-radius: 8px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--ui-shadow-lg);
   animation: menuIn 0.12s ease-out;
 }
 

@@ -4,6 +4,7 @@ import hljs from "highlight.js/lib/common";
 import { renderMermaidSVG, type RenderOptions as BeautifulMermaidOptions } from "beautiful-mermaid";
 
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { isDarkTheme, type ThemeId } from "./theme";
 
 export interface MarkdownEnv {
   fileDir?: string;
@@ -218,7 +219,7 @@ export interface EnhanceOptions {
 }
 
 // 渲染后处理：任务列表 checkbox + 折叠标题/缩进 + mermaid + 图片兜底
-export async function enhanceRendered(root: HTMLElement, theme: "light" | "dark", opts?: EnhanceOptions) {
+export async function enhanceRendered(root: HTMLElement, theme: ThemeId, opts?: EnhanceOptions) {
   enhanceTaskLists(root, opts);
   if (opts?.foldHeading ?? opts?.foldable ?? true) {
     enhanceHeadingFold(root);
@@ -763,11 +764,11 @@ function refineMermaidEdgeCurves(svgEl: SVGSVGElement, curve: MermaidFlowCurve, 
 }
 
 /** mermaid 渲染结果缓存：同一段代码只渲染一次，SVG 内 id 前缀换掉避免冲突 */
-function cachedMermaidSvg(code: string, theme: "light" | "dark"): string | null {
+function cachedMermaidSvg(code: string, theme: ThemeId): string | null {
   return mermaidCache.get(`${theme}\n${code}`) ?? null;
 }
 
-function storeMermaidSvg(code: string, theme: "light" | "dark", svg: string, idPrefix: string) {
+function storeMermaidSvg(code: string, theme: ThemeId, svg: string, idPrefix: string) {
   if (mermaidCache.size > 100) {
     const oldest = mermaidCache.keys().next().value;
     if (oldest !== undefined) mermaidCache.delete(oldest);
@@ -777,18 +778,77 @@ function storeMermaidSvg(code: string, theme: "light" | "dark", svg: string, idP
   mermaidCache.set(`${theme}\n${code}`, normalized);
 }
 
+/**
+ * 从 tokens.css 读取解析后的具体色值。
+ * mermaid 会把颜色烤进 SVG 属性，吃不了 var()，必须解析成 rgb()；
+ * 临时把 data-theme 切到目标主题再读取（渲染可能早于主题切换落地，getComputedStyle 直接读会拿旧值），
+ * 读完立即恢复——全程同步、不落帧，不会闪屏。
+ */
+function readTokenColors(theme: ThemeId, names: string[]): Record<string, string> {
+  const root = document.documentElement;
+  const prev = root.getAttribute("data-theme");
+  const probe = document.createElement("span");
+  root.setAttribute("data-theme", theme);
+  root.appendChild(probe);
+  const out: Record<string, string> = {};
+  for (const name of names) {
+    probe.style.color = `var(${name})`;
+    out[name] = getComputedStyle(probe).color;
+  }
+  probe.remove();
+  if (prev === null) root.removeAttribute("data-theme");
+  else root.setAttribute("data-theme", prev);
+  return out;
+}
+
+/** mermaid / beautiful-mermaid 用到的全部颜色，一次批量读取，值随 tokens.css 改动自动跟随 */
+function contentPalette(theme: ThemeId) {
+  const t = readTokenColors(theme, [
+    "--ui-bg",
+    "--ui-bg-sub",
+    "--ui-fg",
+    "--ui-fg-muted",
+    "--ui-border",
+    "--chart-accent",
+    "--chart-note-bg",
+    "--chart-1",
+    "--chart-2",
+    "--chart-3",
+    "--chart-4",
+    "--chart-5",
+    "--chart-6",
+  ]);
+  return {
+    bg: t["--ui-bg"],
+    bgSub: t["--ui-bg-sub"],
+    fg: t["--ui-fg"],
+    fgMuted: t["--ui-fg-muted"],
+    border: t["--ui-border"],
+    chartAccent: t["--chart-accent"],
+    noteBkg: t["--chart-note-bg"],
+    pie: [
+      t["--chart-1"],
+      t["--chart-2"],
+      t["--chart-3"],
+      t["--chart-4"],
+      t["--chart-5"],
+      t["--chart-6"],
+    ],
+  };
+}
+
 function initMermaid(
   mermaid: typeof import("mermaid"),
-  theme: "light" | "dark",
+  theme: ThemeId,
   curve: MermaidFlowCurve
 ) {
   const key = `${theme}:${curve}`;
   if (mermaidConfigKey === key) return;
-  const isDark = theme === "dark";
+  const isDark = isDarkTheme(theme);
+  const n = contentPalette(theme);
   const uiFont =
     (typeof document !== "undefined" && getComputedStyle(document.body).fontFamily) ||
     '"MiSans", sans-serif';
-  const uiBg = readUiBg(theme);
   mermaid.default.initialize({
     startOnLoad: false,
     securityLevel: "strict",
@@ -805,44 +865,44 @@ function initMermaid(
       darkMode: isDark,
       fontFamily: uiFont,
       fontSize: "14px",
-      background: uiBg,
-      primaryColor: isDark ? "#262626" : "#f7f7f5",
-      primaryTextColor: isDark ? "#f4f4f5" : "#18181b",
-      primaryBorderColor: isDark ? "#3f3f46" : "#d4d4d8",
-      secondaryColor: isDark ? "#1c1c1e" : "#f4f4f5",
-      secondaryTextColor: isDark ? "#e4e4e7" : "#27272a",
-      secondaryBorderColor: isDark ? "#3f3f46" : "#d4d4d8",
-      tertiaryColor: isDark ? "#1c1917" : "#ffffff",
-      tertiaryTextColor: isDark ? "#e4e4e7" : "#27272a",
-      tertiaryBorderColor: isDark ? "#3f3f46" : "#e4e4e7",
-      lineColor: isDark ? "#a1a1aa" : "#71717a",
-      textColor: isDark ? "#f4f4f5" : "#18181b",
-      edgeLabelBackground: uiBg,
-      pie1: isDark ? "#f59e0b" : "#d97706",
-      pie2: isDark ? "#60a5fa" : "#2563eb",
-      pie3: isDark ? "#34d399" : "#059669",
-      pie4: isDark ? "#a78bfa" : "#7c3aed",
-      pie5: isDark ? "#f472b6" : "#db2777",
-      pie6: isDark ? "#fb923c" : "#ea580c",
-      pieStrokeColor: uiBg,
-      pieOuterStrokeColor: isDark ? "#3f3f46" : "#d4d4d8",
-      clusterBkg: isDark ? "#1c1917" : "#fafaf9",
-      clusterBorder: isDark ? "#3f3f46" : "#e4e4e7",
-      actorBkg: isDark ? "#262626" : "#f7f7f5",
-      actorBorder: isDark ? "#3f3f46" : "#d4d4d8",
-      actorTextColor: isDark ? "#f4f4f5" : "#18181b",
-      actorLineColor: isDark ? "#52525b" : "#a1a1aa",
-      signalColor: isDark ? "#a1a1aa" : "#52525b",
-      signalTextColor: isDark ? "#f4f4f5" : "#18181b",
-      labelBoxBkgColor: isDark ? "#262626" : "#ffffff",
-      labelBoxBorderColor: isDark ? "#3f3f46" : "#d4d4d8",
-      labelTextColor: isDark ? "#f4f4f5" : "#18181b",
-      loopTextColor: isDark ? "#e4e4e7" : "#3f3f46",
-      noteBkgColor: isDark ? "#292524" : "#fef3c7",
-      noteBorderColor: isDark ? "#f59e0b" : "#d97706",
-      noteTextColor: isDark ? "#f4f4f5" : "#18181b",
-      activationBkgColor: isDark ? "#3f3f46" : "#e4e4e7",
-      activationBorderColor: isDark ? "#71717a" : "#a1a1aa",
+      background: n.bg,
+      primaryColor: n.bgSub,
+      primaryTextColor: n.fg,
+      primaryBorderColor: n.border,
+      secondaryColor: n.bgSub,
+      secondaryTextColor: n.fg,
+      secondaryBorderColor: n.border,
+      tertiaryColor: n.bg,
+      tertiaryTextColor: n.fg,
+      tertiaryBorderColor: n.border,
+      lineColor: n.fgMuted,
+      textColor: n.fg,
+      edgeLabelBackground: n.bg,
+      pie1: n.pie[0],
+      pie2: n.pie[1],
+      pie3: n.pie[2],
+      pie4: n.pie[3],
+      pie5: n.pie[4],
+      pie6: n.pie[5],
+      pieStrokeColor: n.bg,
+      pieOuterStrokeColor: n.border,
+      clusterBkg: n.bgSub,
+      clusterBorder: n.border,
+      actorBkg: n.bgSub,
+      actorBorder: n.border,
+      actorTextColor: n.fg,
+      actorLineColor: n.fgMuted,
+      signalColor: n.fgMuted,
+      signalTextColor: n.fg,
+      labelBoxBkgColor: n.bg,
+      labelBoxBorderColor: n.border,
+      labelTextColor: n.fg,
+      loopTextColor: n.fgMuted,
+      noteBkgColor: n.noteBkg,
+      noteBorderColor: n.chartAccent,
+      noteTextColor: n.fg,
+      activationBkgColor: n.border,
+      activationBorderColor: n.fgMuted,
     },
   });
   mermaidConfigKey = key;
@@ -855,21 +915,16 @@ function readPrimaryUiFont(): string {
   return first || "MiSans";
 }
 
-function readUiBg(theme: "light" | "dark"): string {
-  // 直接按目标 theme 返回与 App.css 一致的底色，避免主题切换时 useLayoutEffect 早于 data-theme 更新读到旧值
-  return theme === "dark" ? "#141413" : "#ffffff";
-}
-
-function beautifulMermaidOptions(theme: "light" | "dark"): BeautifulMermaidOptions {
-  const isDark = theme === "dark";
+function beautifulMermaidOptions(theme: ThemeId): BeautifulMermaidOptions {
+  const n = contentPalette(theme);
   return {
-    bg: readUiBg(theme),
-    fg: isDark ? "#f4f4f5" : "#18181b",
-    surface: isDark ? "#262626" : "#f7f7f5",
-    border: isDark ? "#3f3f46" : "#d4d4d8",
-    line: isDark ? "#a1a1aa" : "#71717a",
-    accent: isDark ? "#d4d4d8" : "#52525b",
-    muted: isDark ? "#d4d4d8" : "#52525b",
+    bg: n.bg,
+    fg: n.fg,
+    surface: n.bgSub,
+    border: n.border,
+    line: n.fgMuted,
+    accent: n.fgMuted,
+    muted: n.fgMuted,
     font: readPrimaryUiFont(),
     padding: 24,
     transparent: true,
@@ -897,7 +952,7 @@ function sanitizeBeautifulSvg(rawSvg: string): string {
 }
 
 /** 优先使用 beautiful-mermaid 同步渲染（ELK 正交布局）；不支持的图类型或含显式 init 配置时返回 null 交由官方 mermaid 兜底 */
-function tryRenderBeautifulMermaid(code: string, theme: "light" | "dark"): string | null {
+function tryRenderBeautifulMermaid(code: string, theme: ThemeId): string | null {
   if (/%%\{\s*init\s*:/.test(code) || /^\uFEFF?---\s*\r?\n[\s\S]*?\bconfig\s*:/.test(code)) {
     return null;
   }
@@ -909,7 +964,7 @@ function tryRenderBeautifulMermaid(code: string, theme: "light" | "dark"): strin
   }
 }
 
-async function renderMermaid(root: HTMLElement, theme: "light" | "dark") {
+async function renderMermaid(root: HTMLElement, theme: ThemeId) {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>(".mermaid-block"));
   if (blocks.length === 0) return;
 

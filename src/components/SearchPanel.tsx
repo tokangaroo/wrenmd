@@ -8,7 +8,7 @@ import {
   replaceNext,
   replaceAll,
 } from "@codemirror/search";
-import Icon from "./Icon";
+import { IconChevronRight, IconPencil, IconSearch, IconX } from "@tabler/icons-react";
 import { revealFoldedElement } from "../lib/markdown";
 
 interface Props {
@@ -326,10 +326,10 @@ export default function SearchPanel({
             });
           }}
         >
-          <Icon name="chevronRight" size={14} className={showReplace ? "icon-rot-down" : ""} />
+          <IconChevronRight size={14} className={showReplace ? "icon-rot-down" : ""} />
         </button>
         <div className={`search-box${badPattern ? " bad" : ""}${noHit ? " none" : ""}`}>
-          <Icon name="search" size={13} />
+          <IconSearch size={13} />
           <input
             ref={findInputRef}
             value={query}
@@ -361,19 +361,19 @@ export default function SearchPanel({
           </button>
         </div>
         <button className="search-icon-btn" title="上一个 (⇧⌘G)" onClick={prev}>
-          <Icon name="chevronRight" size={14} className="icon-rot-up" />
+          <IconChevronRight size={14} className="icon-rot-up" />
         </button>
         <button className="search-icon-btn" title="下一个 (⌘G)" onClick={next}>
-          <Icon name="chevronRight" size={14} className="icon-rot-down" />
+          <IconChevronRight size={14} className="icon-rot-down" />
         </button>
         <button className="search-icon-btn" title="关闭 (Esc)" onClick={onClose}>
-          <Icon name="close" size={13} />
+          <IconX size={13} />
         </button>
       </div>
       {showReplace && (
         <div className="search-row replace-row">
           <div className="search-box">
-            <Icon name="pencil" size={13} />
+            <IconPencil size={13} />
             <input
               ref={replaceInputRef}
               value={replaceText}

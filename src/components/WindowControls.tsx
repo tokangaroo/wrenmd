@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import Icon from "./Icon";
+import { IconCopy, IconMinus, IconSquare, IconX } from "@tabler/icons-react";
 
 /**
  * Windows 自绘窗口控制按钮（最小化 / 最大化-还原 / 关闭）。
@@ -36,7 +36,7 @@ export default function WindowControls() {
         aria-label="最小化"
         onClick={() => void win.minimize()}
       >
-        <Icon name="winMinimize" size={14} />
+        <IconMinus size={14} />
       </button>
       <button
         className="win-btn"
@@ -44,10 +44,10 @@ export default function WindowControls() {
         aria-label={maximized ? "向下还原" : "最大化"}
         onClick={() => void win.toggleMaximize()}
       >
-        <Icon name={maximized ? "winRestore" : "winMaximize"} size={14} />
+        {maximized ? <IconCopy size={14} /> : <IconSquare size={14} />}
       </button>
       <button className="win-btn close" title="关闭" aria-label="关闭" onClick={() => void win.close()}>
-        <Icon name="close" size={14} />
+        <IconX size={14} />
       </button>
     </div>
   );

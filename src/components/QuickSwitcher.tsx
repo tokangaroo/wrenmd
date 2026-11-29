@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import Icon from "./Icon";
 import { basename } from "../lib/platform";
 import { api } from "../lib/tauri";
-import { isImagePath } from "../lib/fileTypes";
+import { fileIcon } from "../lib/fileTypes";
+import { IconFolder, IconSearch, IconX } from "@tabler/icons-react";
 import type { ContentHit, FileEntry, PathResolution } from "../types";
 
 interface Props {
@@ -14,8 +14,6 @@ interface Props {
   onOpen: (path: string) => void;
   onClose: () => void;
 }
-
-const isImageFile = isImagePath;
 
 function looksLikePathInput(q: string): boolean {
   return q.startsWith("/") || q.startsWith("~") || q.startsWith("./");
@@ -216,7 +214,7 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
     <div className="quick-switcher-mask" onClick={onClose}>
       <div className="quick-switcher" onClick={(e) => e.stopPropagation()}>
         <div className="quick-switcher-input">
-          <Icon name="search" size={15} />
+          <IconSearch size={15} />
           <input
             ref={inputRef}
             value={query}
@@ -235,7 +233,7 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
                 inputRef.current?.focus();
               }}
             >
-              <Icon name="close" size={13} />
+              <IconX size={13} />
             </button>
           )}
         </div>
@@ -256,6 +254,7 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
             if (row.type === "content") {
               // 内容命中行：文件名 + "行号 · 命中片段"
               const index = items.indexOf(row);
+              const HitIcon = fileIcon(basename(row.hit.path));
               return (
                 <button
                   key={`${row.hit.path}:${row.hit.lineNo}`}
@@ -264,7 +263,7 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
                   onClick={() => choose(index)}
                   onMouseEnter={() => setSelected(index)}
                 >
-                  <Icon name="file" size={14} />
+                  <HitIcon size={14} />
                   <span className="quick-switcher-name">{basename(row.hit.path)}</span>
                   <span className="quick-switcher-path">
                     L{row.hit.lineNo} · {row.hit.snippet}
@@ -277,11 +276,9 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
             const isDir = isPathRow && row.resolution.isDir;
             const missing = isPathRow && !row.resolution.exists;
             const index = items.indexOf(row);
-            const icon = isDir || (!isPathRow && !/\.[^.]+$/.test(path))
-              ? "folder"
-              : isImageFile(path)
-                ? "image"
-                : "file";
+            const FileIcon = isDir || (!isPathRow && !/\.[^.]+$/.test(path))
+              ? IconFolder
+              : fileIcon(basename(path));
             return (
               <button
                 key={path}
@@ -290,7 +287,7 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
                 onClick={() => choose(index)}
                 onMouseEnter={() => setSelected(index)}
               >
-                <Icon name={icon} size={14} />
+                <FileIcon size={14} />
                 <span className="quick-switcher-name">
                   {isPathRow && !row.resolution.exists ? row.input : basename(path)}
                 </span>

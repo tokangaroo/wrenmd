@@ -1,0 +1,148 @@
+/* ============================================================
+   WrenMD 颜色令牌（唯一来源）
+   两层结构：
+   一、派生公式 —— 颜色之间的关系（color-mix），不是具体值；
+       随各主题块的基础 token 自动求解，一份定义全主题通用
+   二、主题块 —— 每套主题一个 :root[data-theme="X"]，写全全部
+       颜色值（42 项：基础 12 + 界面功能 8 + 语法高亮 14 + 图表 8），
+       块内自足、互不依赖；浅色兼任默认兜底（裸 :root 匹配，
+       防止 JS 写入 data-theme 前的首帧裸奔）
+   加新主题：整块复制「二、浅色主题」，重命名选择器、逐项改色值，
+   再到 src/lib/theme.ts 的 THEMES 注册一行
+   约定：任何样式规则禁止写裸 rgba() / #hex（本文件除外）
+   ============================================================ */
+
+/* 一、派生公式（浅色默认值兜底：无 data-theme 时按浅色求解） */
+:root,
+:root[data-theme="light"] {
+  --ui-selected: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+  --ui-danger-soft: color-mix(in srgb, var(--ui-danger) 12%, transparent);
+  --ui-danger-hover: color-mix(in srgb, var(--ui-danger) 88%, #000);
+  --ui-selection: color-mix(in srgb, var(--ui-accent) 22%, transparent);
+  --ui-accent-hit: color-mix(in srgb, var(--ui-accent) 18%, transparent);
+  --ui-accent-hit-strong: color-mix(in srgb, var(--ui-accent) 36%, transparent);
+  --ui-accent-hit-outline: color-mix(in srgb, var(--ui-accent) 55%, transparent);
+  --ui-code-bg: color-mix(in srgb, var(--ui-fg) 4.5%, transparent);
+  --ui-code-bg-active: color-mix(in srgb, var(--ui-fg) 7.5%, transparent);
+  --ui-inline-code-bg: color-mix(in srgb, var(--ui-fg) 5.5%, transparent);
+  --ui-code-label-bg: color-mix(in srgb, var(--ui-fg) 4%, transparent);
+  --ui-accent-hover: color-mix(in srgb, var(--ui-accent) 82%, var(--ui-fg));
+}
+
+/* 二、浅色主题（42 项完整清单，默认兜底） */
+:root,
+:root[data-theme="light"] {
+  /* 基础 12 */
+  --ui-bg: #ffffff;
+  --ui-bg-sub: #f7f7f5;
+  --ui-fg: #18181b;
+  --ui-fg-muted: #52525b;
+  --ui-fg-faint: #a1a1aa;
+  --ui-border: #e4e4e7;
+  --ui-hover: rgba(0, 0, 0, 0.05);
+  --ui-accent: #b45309;
+  --ui-accent-soft: rgba(180, 83, 9, 0.1);
+  --ui-danger: #dc2626;
+  --ui-success: #16a34a;
+  --ui-success-soft: rgba(34, 197, 94, 0.14);
+  /* 界面功能 8：对比白（红底图标/开关圆点）、遮罩、三档阴影、快捷键徽标×2、荧光笔 */
+  --ui-contrast: #ffffff;
+  --ui-mask: rgba(0, 0, 0, 0.3);
+  --ui-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --ui-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.16);
+  --ui-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.22);
+  --ui-kbd-bg: rgba(127, 127, 127, 0.16);
+  --ui-kbd-bg-on-accent: rgba(255, 255, 255, 0.22);
+  --ui-mark-bg: rgba(255, 196, 0, 0.28);
+  /* 语法高亮 14（GitHub Light）：预览代码块与编辑器共用 */
+  --hlj-keyword: #d73a49;
+  --hlj-string: #032f62;
+  --hlj-title: #6f42c1;
+  --hlj-type: #005cc5;
+  --hlj-number: #005cc5;
+  --hlj-attr: #005cc5;
+  --hlj-builtin: #e36209;
+  --hlj-comment: #6a737d;
+  --hlj-meta: #032f62;
+  --hlj-default: #292524;
+  --hlj-addition-bg: #f0fff4;
+  --hlj-addition-fg: #22863a;
+  --hlj-deletion-bg: #ffeef0;
+  --hlj-deletion-fg: #b31d28;
+  /* 数据图表 8：分类色需要高辨识度与稳定对比，不随品牌色走 */
+  --chart-accent: #d97706;
+  --chart-note-bg: #fef3c7;
+  --chart-1: #d97706;
+  --chart-2: #2563eb;
+  --chart-3: #059669;
+  --chart-4: #7c3aed;
+  --chart-5: #db2777;
+  --chart-6: #ea580c;
+}
+
+/* 三、深色主题（42 项完整清单，块内自足；改深色只看这一块） */
+:root[data-theme="dark"] {
+  /* 基础 12 */
+  --ui-bg: #141413;
+  --ui-bg-sub: #1c1b1a;
+  --ui-fg: #f4f4f5;
+  --ui-fg-muted: #a1a1aa;
+  --ui-fg-faint: #71717a;
+  --ui-border: #27272a;
+  --ui-hover: rgba(255, 255, 255, 0.06);
+  --ui-accent: #f59e0b;
+  --ui-accent-soft: rgba(245, 158, 11, 0.14);
+  --ui-danger: #ef4444;
+  --ui-success: #16a34a;
+  --ui-success-soft: rgba(34, 197, 94, 0.14);
+  /* 界面功能 8：深色下阴影可整体收敛、遮罩可加深，改这里即可 */
+  --ui-contrast: #ffffff;
+  --ui-mask: rgba(0, 0, 0, 0.3);
+  --ui-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+  --ui-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.16);
+  --ui-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.22);
+  --ui-kbd-bg: rgba(127, 127, 127, 0.16);
+  --ui-kbd-bg-on-accent: rgba(255, 255, 255, 0.22);
+  --ui-mark-bg: rgba(255, 196, 0, 0.28);
+  /* 语法高亮 14（GitHub Dark） */
+  --hlj-keyword: #ff7b72;
+  --hlj-string: #a5d6ff;
+  --hlj-title: #d2a8ff;
+  --hlj-type: #ffa657;
+  --hlj-number: #79c0ff;
+  --hlj-attr: #79c0ff;
+  --hlj-builtin: #ffa657;
+  --hlj-comment: #8b949e;
+  --hlj-meta: #ff7b72;
+  --hlj-default: #e7e5e4;
+  --hlj-addition-bg: rgba(46, 160, 67, 0.15);
+  --hlj-addition-fg: #7ee787;
+  --hlj-deletion-bg: rgba(248, 81, 73, 0.15);
+  --hlj-deletion-fg: #ffa198;
+  /* 数据图表 8（GitHub Dark 系） */
+  --chart-accent: #f59e0b;
+  --chart-note-bg: #292524;
+  --chart-1: #f59e0b;
+  --chart-2: #60a5fa;
+  --chart-3: #34d399;
+  --chart-4: #a78bfa;
+  --chart-5: #f472b6;
+  --chart-6: #fb923c;
+}
+
+/* ===== 新主题怎么加 =====
+   整块复制「二、浅色主题」（42 项一个不少），重命名选择器后逐项改色值；
+   深底主题把 --ui-hover / --hlj-* / --chart-* 换成上面深色块的对应值，
+   阴影 / 遮罩等「功能 8」也可按主题气质自由调整（不再有"通用值"束缚）。
+   最后到 src/lib/theme.ts 的 THEMES 数组注册一行，设置页自动出现选项。
+   示例（宣纸黛青，浅底系）：
+:root[data-theme="sepia"] {
+  --ui-bg: #faf8f3;  --ui-bg-sub: #f0ede3;  --ui-fg: #262420;
+  --ui-fg-muted: #5f5a4e;  --ui-fg-faint: #a49e8e;  --ui-border: #e3ded0;
+  --ui-hover: rgba(0, 0, 0, 0.05);
+  --ui-accent: #3d5a80;  --ui-accent-soft: rgba(61, 90, 128, 0.1);
+  --ui-danger: #dc2626;
+  --ui-success: #16a34a;  --ui-success-soft: rgba(34, 197, 94, 0.14);
+  --hlj-*（14 项）与 --chart-*（8 项）沿用浅色值即可，需要差异化再逐项覆盖
+}
+*/

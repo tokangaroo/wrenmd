@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { IconPhoto } from "@tabler/icons-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import UnsupportedView from "./UnsupportedView";
 
@@ -114,7 +115,7 @@ export default function ImageView({ path, onReveal }: Props) {
     return (
       <UnsupportedView
         path={path}
-        icon="image"
+        icon={IconPhoto}
         message="图片无法打开，文件可能已损坏或格式不受支持"
         onReveal={onReveal}
       />

@@ -4,13 +4,14 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { DEFAULT_CONTENT_WIDTHS, resolveContentWidths, type ImageHostConfig, type ImageRecord, type Settings } from "../types";
 import { api } from "../lib/tauri";
 import { isMac } from "../lib/platform";
-import Icon from "./Icon";
+import { THEMES, asThemeSetting, type ThemeSetting } from "../lib/theme";
+import type { TablerIcon } from "@tabler/icons-react";
+import { IconBook, IconDeviceDesktop, IconFile, IconFileText, IconPencil, IconPhoto, IconRefresh, IconSun, IconX } from "@tabler/icons-react";
 import Toggle from "./Toggle";
 import Segmented from "./Segmented";
 import appIcon from "../../src-tauri/icons/icon.png";
 
 type Section = "general" | "appearance" | "editor" | "files" | "image" | "logs" | "about";
-type Theme = "system" | "light" | "dark";
 type OpenMode = "read" | "edit";
 type NewType = "md" | "txt";
 type TabSize = "2" | "4";
@@ -26,14 +27,14 @@ const NAV: { id: Section; label: string }[] = [
   { id: "about", label: "关于" },
 ];
 
-const NAV_ICONS = {
-  general: "monitor",
-  appearance: "sun",
-  editor: "pencil",
-  files: "file",
-  image: "image",
-  logs: "log",
-  about: "book",
+const NAV_ICONS: Record<Section, TablerIcon> = {
+  general: IconDeviceDesktop,
+  appearance: IconSun,
+  editor: IconPencil,
+  files: IconFile,
+  image: IconPhoto,
+  logs: IconFileText,
+  about: IconBook,
 } as const;
 
 interface Props {
@@ -137,7 +138,7 @@ export default function SettingsView({
   }, [section]);
 
   const defaultOpenMode: OpenMode = settings.defaultOpenMode ?? "read";
-  const theme: Theme = settings.theme ?? "system";
+  const theme: ThemeSetting = asThemeSetting(settings.theme);
   const uiFont = settings.uiFont ?? "";
   // 兼容旧配置 markdownFont="sans"：无自定义 bodyFont 时回显为 MiSans，方便用户切回「默认字体」
   const bodyFont = settings.bodyFont || (settings.markdownFont === "sans" ? "MiSans" : "");
@@ -454,20 +455,23 @@ export default function SettingsView({
           title="关闭 (Esc)"
           aria-label="关闭设置"
         >
-          <Icon name="close" size={14} />
+          <IconX size={14} />
         </button>
         <aside className="settings-side">
           <nav className="settings-nav">
-            {NAV.map((n) => (
-              <button
-                key={n.id}
-                className={`settings-nav-item${section === n.id ? " active" : ""}`}
-                onClick={() => setSection(n.id)}
-              >
-                <Icon name={NAV_ICONS[n.id]} size={15} />
-                <span>{n.label}</span>
-              </button>
-            ))}
+            {NAV.map((n) => {
+              const NavIcon = NAV_ICONS[n.id];
+              return (
+                <button
+                  key={n.id}
+                  className={`settings-nav-item${section === n.id ? " active" : ""}`}
+                  onClick={() => setSection(n.id)}
+                >
+                  <NavIcon size={15} />
+                  <span>{n.label}</span>
+                </button>
+              );
+            })}
           </nav>
         </aside>
 
@@ -514,7 +518,7 @@ export default function SettingsView({
                     onChange({ zoomScale: 100 });
                   }}
                 >
-                  <Icon name="refresh" size={14} />
+                  <IconRefresh size={14} />
                 </button>
                 <span className="settings-zoom-value">{zoomDraft}%</span>
                 <input
@@ -544,14 +548,13 @@ export default function SettingsView({
 
         {section === "appearance" && (
           <Section title="外观">
-            <Row title="主题" desc="跟随系统外观或手动切换亮暗主题">
-              <Segmented<Theme>
+            <Row title="主题" desc="跟随系统外观或手动指定主题；新主题在 lib/theme.ts 注册">
+              <Segmented<ThemeSetting>
                 value={theme}
                 onChange={(v) => onChange({ theme: v })}
                 options={[
                   { value: "system", label: "跟随系统" },
-                  { value: "light", label: "亮色" },
-                  { value: "dark", label: "暗色" },
+                  ...THEMES.map((t) => ({ value: t.id, label: t.label })),
                 ]}
               />
             </Row>

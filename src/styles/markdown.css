@@ -4,26 +4,8 @@
    相邻块级元素统一 0.75em 基准间距，标题等特殊元素可覆盖。 */
 
 .markdown-body {
-  --md-fg: #292524;
-  --md-fg-weak: #57534e;
-  --md-fg-faint: #a8a29e;
-  --md-bg: #ffffff;
-  --md-border: #e7e5e4;
-  --md-accent: #b45309;
-  --md-code-bg: #f5f5f4;
-  --md-code-label-bg: rgba(0, 0, 0, 0.035);
-  --md-code-fg: #292524;
-  --md-quote-bg: #fafaf9;
-  --md-quote-border: #d6d3d1;
-  --md-table-head-bg: #fafaf9;
-  --md-table-border: #d6d3d1;
-  --md-link: #b45309;
-  --md-link-hover: #92400e;
-  --md-selection: rgba(245, 158, 11, 0.18);
-  --md-block-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --md-hover-bg: rgba(0, 0, 0, 0.06);
-
-  color: var(--md-fg);
+  /* 颜色直接引用 tokens.css 的 --ui-* / --chart-*，不设中间别名层 */
+  color: var(--ui-fg);
   color-scheme: light;
   font-family: var(--font-body, var(--font-mono));
   font-size: var(--content-font-size, 14px);
@@ -40,23 +22,7 @@
 }
 
 .markdown-body.dark {
-  --md-fg: #e7e5e4;
-  --md-fg-weak: #a8a29e;
-  --md-fg-faint: #78716c;
-  --md-bg: #14110f;
-  --md-border: #292524;
-  --md-accent: #fbbf24;
-  --md-code-bg: #1c1917;
-  --md-code-label-bg: rgba(255, 255, 255, 0.045);
-  --md-code-fg: #e7e5e4;
-  --md-quote-bg: #1c1917;
-  --md-quote-border: #44403c;
-  --md-table-head-bg: #1c1917;
-  --md-table-border: #44403c;
-  --md-link: #fbbf24;
-  --md-link-hover: #fcd34d;
-  --md-selection: rgba(251, 191, 36, 0.25);
-  --md-hover-bg: rgba(255, 255, 255, 0.08);
+  /* 正文色已由 --ui-* 随 data-theme 自动切换，此处只保留 color-scheme 声明 */
   color-scheme: dark;
 }
 
@@ -84,13 +50,13 @@
   font-size: 1.8em;
   margin-top: 0.4em;
   padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--md-border);
+  border-bottom: 1px solid var(--ui-border);
 }
 
 .markdown-body h2 {
   font-size: 1.6em;
   padding-bottom: 0.25em;
-  border-bottom: 1px solid var(--md-border);
+  border-bottom: 1px solid var(--ui-border);
 }
 
 .markdown-body h3 {
@@ -104,7 +70,7 @@
 .markdown-body h5,
 .markdown-body h6 {
   font-size: 1em;
-  color: var(--md-fg-weak);
+  color: var(--ui-fg-muted);
 }
 
 /* 段落 */
@@ -116,10 +82,10 @@
 .markdown-body blockquote {
   margin: 1.2em 0;
   padding: 0.6em 1.1em;
-  border-left: 3px solid var(--md-quote-border);
-  background: var(--md-quote-bg);
+  border-left: 3px solid var(--ui-border);
+  background: var(--ui-bg-sub);
   border-radius: 0 6px 6px 0;
-  color: var(--md-fg-weak);
+  color: var(--ui-fg-muted);
 }
 
 .markdown-body blockquote > :last-child {
@@ -138,7 +104,7 @@
 }
 
 .markdown-body li::marker {
-  color: var(--md-fg-faint);
+  color: var(--ui-fg-faint);
 }
 
 .markdown-body li > ul,
@@ -162,18 +128,18 @@
   position: relative;
   width: 15px;
   height: 15px;
-  border: 1.5px solid var(--md-fg-faint);
+  border: 1.5px solid var(--ui-fg-faint);
   border-radius: 4px;
   margin-right: 0.55em;
   vertical-align: -2px;
   cursor: pointer;
-  background: var(--md-bg);
+  background: var(--ui-bg);
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .markdown-body .task-list-item .task-checkbox:checked {
-  background: var(--md-accent);
-  border-color: var(--md-accent);
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
 }
 
 .markdown-body .task-list-item .task-checkbox:checked::after {
@@ -183,7 +149,7 @@
   left: 50%;
   width: 4px;
   height: 7.5px;
-  border: solid #fff;
+  border: solid var(--ui-contrast);
   border-width: 0 1.8px 1.8px 0;
   transform: translate(-50%, -58%) rotate(45deg);
 }
@@ -192,16 +158,16 @@
 .markdown-body kbd {
   font-family: var(--font-mono);
   font-size: 0.85em;
-  background: var(--md-code-bg);
-  border: 1px solid var(--md-border);
+  background: var(--ui-code-bg);
+  border: 1px solid var(--ui-border);
   border-bottom-width: 2px;
   border-radius: 5px;
   padding: 0.12em 0.45em;
-  color: var(--md-fg);
+  color: var(--ui-fg);
 }
 
 .markdown-body mark {
-  background: rgba(255, 196, 0, 0.28);
+  background: var(--ui-mark-bg);
   color: inherit;
   border-radius: 3px;
   padding: 0 0.15em;
@@ -210,8 +176,8 @@
 .markdown-body code {
   font-family: var(--font-mono);
   font-size: 1em;
-  background: var(--md-code-bg);
-  color: var(--md-code-fg);
+  background: var(--ui-code-bg);
+  color: var(--ui-fg);
   padding: 0.14em 0.4em;
   border-radius: 5px;
   letter-spacing: 0;
@@ -222,13 +188,13 @@
   margin: 1em 0;
   padding: 0;
   position: relative;
-  background: var(--md-code-bg);
-  border: 1px solid var(--md-border);
+  background: var(--ui-code-bg);
+  border: 1px solid var(--ui-border);
   border-radius: 8px;
   overflow-x: auto;
   line-height: 1.6;
   font-size: 1em;
-  box-shadow: var(--md-block-shadow);
+  box-shadow: var(--ui-shadow-sm);
 }
 
 .markdown-body pre code {
@@ -262,9 +228,9 @@
   font-family: var(--font-mono);
   font-size: 0.78em;
   line-height: 1.5;
-  color: var(--md-fg-faint);
-  background: var(--md-code-label-bg);
-  border-bottom: 1px solid var(--md-border);
+  color: var(--ui-fg-faint);
+  background: var(--ui-code-label-bg);
+  border-bottom: 1px solid var(--ui-border);
   border-radius: 8px 8px 0 0;
   letter-spacing: 0.05em;
   text-transform: lowercase;
@@ -280,29 +246,29 @@
   border-collapse: collapse;
   margin: 1em 0;
   font-size: 1em;
-  border: 1px solid var(--md-table-border);
+  border: 1px solid var(--ui-border);
   border-radius: 8px;
-  box-shadow: var(--md-block-shadow);
+  box-shadow: var(--ui-shadow-sm);
 }
 
 .markdown-body th,
 .markdown-body td {
   padding: 6px 13px;
-  border: 1px solid var(--md-table-border);
+  border: 1px solid var(--ui-border);
 }
 
 .markdown-body th {
-  background: var(--md-table-head-bg);
+  background: var(--ui-bg-sub);
   font-weight: 700;
   white-space: nowrap;
 }
 
 .markdown-body tr:nth-child(2n) td {
-  background: var(--md-table-head-bg);
+  background: var(--ui-bg-sub);
 }
 
 .markdown-body tr:hover td {
-  background: var(--md-selection);
+  background: var(--ui-selection);
 }
 
 /* 图片 */
@@ -319,7 +285,7 @@
   display: block;
   text-align: center;
   font-size: 0.85em;
-  color: var(--md-fg-faint);
+  color: var(--ui-fg-faint);
   margin-top: 0.4em;
 }
 
@@ -330,7 +296,7 @@
   margin: 1.2em auto;
   border-radius: 8px;
   overflow: hidden;
-  box-shadow: var(--md-block-shadow);
+  box-shadow: var(--ui-shadow-sm);
 }
 
 /* 宽屏模式下图片左对齐；紧凑与正常模式保持居中 */
@@ -355,6 +321,7 @@
   box-shadow: none;
 }
 
+/* 图片说明角标：叠在图片上，刻意用固定深色遮罩，不随主题切换 */
 .markdown-body figcaption {
   position: absolute;
   top: 10px;
@@ -394,31 +361,31 @@
   text-align: center;
   margin: 1.2em 0;
   padding: 1.2em;
-  border: 1px dashed var(--md-border);
+  border: 1px dashed var(--ui-border);
   border-radius: 8px;
-  background: var(--md-code-bg);
-  color: var(--md-fg-faint);
+  background: var(--ui-code-bg);
+  color: var(--ui-fg-faint);
   font-size: 0.88em;
 }
 
 /* 链接 */
 .markdown-body a {
-  color: var(--md-link);
+  color: var(--ui-accent);
   text-decoration: none;
   border-bottom: 1px solid transparent;
   transition: border-color 0.15s ease;
 }
 
 .markdown-body a:hover {
-  border-bottom-color: var(--md-link-hover);
-  color: var(--md-link-hover);
+  border-bottom-color: var(--ui-accent-hover);
+  color: var(--ui-accent-hover);
 }
 
 /* 分割线 */
 .markdown-body hr {
   height: 1px;
   border: none;
-  background: var(--md-border);
+  background: var(--ui-border);
   margin: 28px auto;
   width: 100%;
 }
@@ -432,9 +399,9 @@
 .markdown-body .footnotes {
   margin-top: 2.5em;
   padding-top: 1em;
-  border-top: 1px solid var(--md-border);
+  border-top: 1px solid var(--ui-border);
   font-size: 1em;
-  color: var(--md-fg-weak);
+  color: var(--ui-fg-muted);
 }
 
 /* mermaid */
@@ -477,15 +444,15 @@
 .markdown-body .mermaid-block .edgeLabel p {
   padding: 0;
   border-radius: 4px;
-  background-color: var(--ui-bg, var(--md-bg)) !important;
+  background-color: var(--ui-bg) !important;
 }
 
 .markdown-body .mermaid-block .edgeLabel .labelBkg {
-  box-shadow: 0 0 0 5px var(--ui-bg, var(--md-bg));
+  box-shadow: 0 0 0 5px var(--ui-bg);
 }
 
 .markdown-body .mermaid-block .edgeLabel rect {
-  fill: var(--ui-bg, var(--md-bg)) !important;
+  fill: var(--ui-bg) !important;
   opacity: 1 !important;
 }
 
@@ -499,7 +466,7 @@
 }
 
 .markdown-body .mermaid-error {
-  color: #dc2626;
+  color: var(--ui-danger);
   font-size: 0.85em;
   white-space: pre-wrap;
   text-align: left;
@@ -507,7 +474,7 @@
 
 /* 选中 */
 .markdown-body ::selection {
-  background: var(--md-selection);
+  background: var(--ui-selection);
 }
 
 /* ===== 折叠标题 & 折叠缩进 ===== */
@@ -527,7 +494,7 @@
   border-radius: 4px;
   background: transparent;
   font-size: inherit;
-  color: var(--md-fg-faint);
+  color: var(--ui-fg-faint);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -559,8 +526,8 @@
 }
 
 .markdown-body .md-fold-btn:hover {
-  color: var(--md-fg);
-  background: var(--md-hover-bg);
+  color: var(--ui-fg);
+  background: var(--ui-hover);
 }
 
 .markdown-body .md-folded > .md-fold-btn svg {
@@ -593,7 +560,7 @@
   top: 0;
   bottom: 0;
   width: 1px;
-  background: var(--md-border);
+  background: var(--ui-border);
   pointer-events: none;
 }
 
@@ -602,40 +569,8 @@
   left: 0.45em;
 }
 
-/* ===== 代码高亮（hljs 类，跟随主题变量） ===== */
-.markdown-body {
-  --hlj-keyword: #d73a49;
-  --hlj-string: #032f62;
-  --hlj-title: #6f42c1;
-  --hlj-type: #005cc5;
-  --hlj-number: #005cc5;
-  --hlj-attr: #005cc5;
-  --hlj-builtin: #e36209;
-  --hlj-comment: #6a737d;
-  --hlj-meta: #032f62;
-  --hlj-default: #292524;
-  --hlj-addition-bg: #f0fff4;
-  --hlj-addition-fg: #22863a;
-  --hlj-deletion-bg: #ffeef0;
-  --hlj-deletion-fg: #b31d28;
-}
-
-.markdown-body.dark {
-  --hlj-keyword: #ff7b72;
-  --hlj-string: #a5d6ff;
-  --hlj-title: #d2a8ff;
-  --hlj-type: #ffa657;
-  --hlj-number: #79c0ff;
-  --hlj-attr: #79c0ff;
-  --hlj-builtin: #ffa657;
-  --hlj-comment: #8b949e;
-  --hlj-meta: #ff7b72;
-  --hlj-default: #e7e5e4;
-  --hlj-addition-bg: rgba(46, 160, 67, 0.15);
-  --hlj-addition-fg: #7ee787;
-  --hlj-deletion-bg: rgba(248, 81, 73, 0.15);
-  --hlj-deletion-fg: #ffa198;
-}
+/* ===== 代码高亮（hljs 类） =====
+   --hlj-* 语法色板已上收至 styles/tokens.css，与编辑器语法高亮共用，此处只消费 */
 
 .markdown-body .hljs {
   color: var(--hlj-default);
@@ -725,13 +660,13 @@
 
 /* 任务列表：hover 高亮 + 已完成划线置灰 */
 .markdown-body .task-list-item .task-checkbox:hover {
-  border-color: var(--md-accent);
+  border-color: var(--ui-accent);
 }
 
 .markdown-body .task-list-item .task-done {
   text-decoration: line-through;
-  text-decoration-color: var(--md-fg-faint);
-  color: var(--md-fg-faint);
+  text-decoration-color: var(--ui-fg-faint);
+  color: var(--ui-fg-faint);
 }
 
 /* 代码块一键复制 */
@@ -746,7 +681,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--md-fg-faint);
+  color: var(--ui-fg-faint);
   background: transparent;
   border: none;
   border-radius: 5px;
@@ -772,12 +707,12 @@
 }
 
 .markdown-body pre .code-copy:hover {
-  background: var(--md-hover-bg);
-  color: var(--md-fg);
+  background: var(--ui-hover);
+  color: var(--ui-fg);
 }
 
 .markdown-body pre .code-copy.copied {
-  color: var(--md-accent);
+  color: var(--ui-accent);
 }
 
 /* 图片点击查看大图 */

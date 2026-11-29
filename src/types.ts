@@ -1,9 +1,11 @@
+import type { ThemeSetting } from "./lib/theme";
+
 export interface FileEntry {
   name: string;
   path: string;
   isDir: boolean;
   children?: FileEntry[];
-  wordCount?: number;
+  wordCount?: number | null;
 }
 
 /** resolve_path 的返回：展开 ~ 后的绝对路径 + 存在性与类型 */
@@ -65,7 +67,7 @@ export interface Settings {
   ignoredFiles?: string[];
   /** 侧边栏文件夹统计数量模式：仅 Markdown 或所有文件 */
   folderCountMode?: "md" | "all";
-  theme?: "system" | "light" | "dark";
+  theme?: ThemeSetting;
   /** 侧边栏是否显示（⌘⇧B 开关） */
   sidebarVisible?: boolean;
   /** 持久化的打开文档路径列表（重启恢复） */

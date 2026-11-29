@@ -1,4 +1,5 @@
-import Icon from "./Icon";
+import type { TablerIcon } from "@tabler/icons-react";
+import { IconArrowsHorizontal, IconArrowsMaximize, IconArrowsMinimize } from "@tabler/icons-react";
 
 type ContentWidth = "compact" | "normal" | "wide";
 
@@ -7,10 +8,10 @@ interface Props {
   onChange: (value: ContentWidth) => void;
 }
 
-const OPTIONS: Array<{ value: ContentWidth; label: string; icon: "compact" | "normal" | "wide" }> = [
-  { value: "compact", label: "紧凑", icon: "compact" },
-  { value: "normal", label: "正常", icon: "normal" },
-  { value: "wide", label: "宽屏", icon: "wide" },
+const OPTIONS: Array<{ value: ContentWidth; label: string; Icon: TablerIcon }> = [
+  { value: "compact", label: "紧凑", Icon: IconArrowsMinimize },
+  { value: "normal", label: "正常", Icon: IconArrowsHorizontal },
+  { value: "wide", label: "宽屏", Icon: IconArrowsMaximize },
 ];
 
 export default function ContentWidthPicker({ value, onChange }: Props) {
@@ -25,7 +26,7 @@ export default function ContentWidthPicker({ value, onChange }: Props) {
           title={option.label}
           onClick={() => onChange(option.value)}
         >
-          <Icon name={option.icon} size={16} />
+          <option.Icon size={16} />
           <span>{option.label}</span>
         </button>
       ))}

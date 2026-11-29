@@ -23,7 +23,7 @@ import {
   type ModeSyncAnchor,
 } from "./lib/modeSync";
 import Sidebar from "./components/Sidebar";
-import Icon from "./components/Icon";
+import { IconDeviceFloppy, IconDots, IconEye, IconFile, IconFolder, IconLayoutSidebar, IconPencil, IconPlus, IconX } from "@tabler/icons-react";
 import ContextMenu, { type MenuItem } from "./components/ContextMenu";
 import MarkdownEditor from "./components/MarkdownEditor";
 import CsvTable from "./components/CsvTable";
@@ -41,10 +41,10 @@ import ContentWidthPicker from "./components/ContentWidthPicker";
 import appIcon from "../src-tauri/icons/icon.png";
 import { isMac, isWindows, mod, modShift, basename, dirname, samePath, isPathInDir } from "./lib/platform";
 import { languageNameForPath } from "./lib/editorLanguages";
+import { asThemeSetting, isDarkTheme, resolveTheme, type ThemeId, type ThemeSetting } from "./lib/theme";
 import "./App.css";
 
 type Mode = "read" | "edit";
-type Theme = "system" | "light" | "dark";
 
 interface MenuState {
   x: number;
@@ -298,7 +298,7 @@ export default function App() {
   const ignoreScrollFollowRef = useRef(0);
   const [root, setRoot] = useState<FileEntry | null>(null);
   const [sidebarVisible, setSidebarVisible] = useState(false);
-  const [theme, setTheme] = useState<Theme>("system");
+  const [theme, setTheme] = useState<ThemeSetting>("system");
   const [systemDark, setSystemDark] = useState(false);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -406,8 +406,8 @@ export default function App() {
   }, [content, mode, kind, currentPath]);
   const htmlObj = useMemo(() => ({ __html: html }), [html]);
 
-  const resolvedTheme: "light" | "dark" = useMemo(
-    () => (theme === "system" ? (systemDark ? "dark" : "light") : theme),
+  const resolvedTheme: ThemeId = useMemo(
+    () => resolveTheme(theme, systemDark),
     [theme, systemDark]
   );
   const lineNumbersOn = settings.lineNumbers ?? true;
@@ -511,7 +511,7 @@ export default function App() {
       setSettings(effective);
       if (isMain && pending) flushSettingsToDisk(effective);
 
-      setTheme(effective.theme ?? "system");
+      setTheme(asThemeSetting(effective.theme));
       // 侧边栏可见性仅主窗口恢复；新窗口（⌘N）完全从零开始，像 VS Code 新窗口
       setSidebarVisible(isMain ? effective.sidebarVisible ?? false : false);
       // 会话恢复：仅在设置开启且为主窗口时，还原上次的标签（含未保存草稿）
@@ -2626,7 +2626,7 @@ export default function App() {
               aria-label={mode === "read" ? "编辑" : "预览"}
               onClick={toggleSource}
             >
-              <Icon name={mode === "read" ? "pencil" : "eye"} size={14} />
+              {mode === "read" ? <IconPencil size={14} /> : <IconEye size={14} />}
               <span>{mode === "read" ? "编辑" : "预览"}</span>
             </button>
           )}
@@ -2638,10 +2638,10 @@ export default function App() {
                 aria-label="侧边栏"
                 onClick={toggleSidebar}
               >
-                <Icon name="panel" size={16} />
+                <IconLayoutSidebar size={16} />
               </button>
               <button className="tb-icon" title="更多" aria-label="更多" onClick={openMoreMenu}>
-                <Icon name="more" size={17} strokeWidth={2.2} />
+                <IconDots size={17} />
               </button>
             </>
           )}
@@ -2797,8 +2797,7 @@ export default function App() {
                     }}
                   >
                     {d.kind !== "image" && d.kind !== "binary" && (
-                      <Icon
-                        name="save"
+                      <IconDeviceFloppy
                         size={13}
                         className={`tab-save${d.dirty ? " dirty" : ""}`}
                       />
@@ -2813,7 +2812,7 @@ export default function App() {
                       }}
                       onDoubleClick={(e) => e.stopPropagation()}
                     >
-                      <Icon name="close" size={11} />
+                      <IconX size={11} />
                     </button>
                   </div>
                 ))}
@@ -2824,7 +2823,7 @@ export default function App() {
                 aria-label="新建文件"
                 onClick={newDoc}
               >
-                <Icon name="plus" size={14} />
+                <IconPlus size={14} />
               </button>
             </div>
           )}
@@ -2842,7 +2841,6 @@ export default function App() {
                   <MarkdownEditor
                     key={active.id}
                     value={content}
-                    theme={resolvedTheme}
                     language={editorLanguage}
                     editorRef={editorViewRef}
                     onEditorReady={handleEditorReady}
@@ -2862,7 +2860,7 @@ export default function App() {
               ) : mode === "read" ? (
                 <div key={active.id} className="content-scroll" ref={contentScrollRef}>
                   <div
-                    className={`md-container markdown-body${resolvedTheme === "dark" ? " dark" : ""}${
+                    className={`md-container markdown-body${isDarkTheme(resolvedTheme) ? " dark" : ""}${
                       markdownFont === "sans" ? " font-sans" : ""
                     }${codeWrap ? " code-wrap" : ""}${indentGuides ? " indent-guides" : ""}`}
                     ref={mdRef}
@@ -2874,7 +2872,6 @@ export default function App() {
                 <MarkdownEditor
                   key={active.id}
                   value={content}
-                  theme={resolvedTheme}
                   editorRef={editorViewRef}
                   onEditorReady={handleEditorReady}
                   showLineNumbers={lineNumbersOn}
@@ -3065,17 +3062,17 @@ function WelcomeScreen({
       <div className="welcome-tag">轻巧的纯文本编辑器，支持 Markdown</div>
       <div className="welcome-actions">
         <button className="welcome-btn primary" onClick={onNewFile}>
-          <Icon name="plus" size={15} />
+          <IconPlus size={15} />
           <span>新建文件</span>
           <kbd>{mod()}T</kbd>
         </button>
         <button className="welcome-btn secondary" onClick={onOpenFile}>
-          <Icon name="file" size={15} />
+          <IconFile size={15} />
           <span>打开文件</span>
           <kbd>{mod()}O</kbd>
         </button>
         <button className="welcome-btn secondary" onClick={onOpenDir}>
-          <Icon name="folder" size={15} />
+          <IconFolder size={15} />
           <span>打开文件夹</span>
           <kbd>{modShift()}O</kbd>
         </button>
@@ -3090,7 +3087,7 @@ function WelcomeScreen({
                 title={p}
                 onClick={() => onOpenRecent(p)}
               >
-                <Icon name={ext(p) ? "file" : "folder"} size={13} />
+                {ext(p) ? <IconFile size={13} /> : <IconFolder size={13} />}
                 <span className="welcome-recent-name">{basename(p)}</span>
                 <span className="welcome-recent-path">{p}</span>
               </button>
