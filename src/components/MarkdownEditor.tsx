@@ -12,7 +12,18 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import { EditorState, Compartment, RangeSet, RangeSetBuilder, StateEffect, StateField, type Text } from "@codemirror/state";
+import {
+  EditorSelection,
+  EditorState,
+  Compartment,
+  Prec,
+  RangeSet,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+  type Extension,
+  type Text,
+} from "@codemirror/state";
 import { search } from "@codemirror/search";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import {
@@ -124,19 +135,20 @@ function measureLeadingCols(text: string, tabSize: number): { cols: number; blan
   return { cols, blank: true, hasTab };
 }
 
-function buildIndentGuideDecorations(view: EditorView, tabSize: number): DecorationSet {
-  const doc = view.state.doc;
+function detectIndentStep(doc: Text, tabSize: number): number {
   // 若文档中存在 2 空格缩进（如常见 Markdown 列表），优先按 2 列对齐，否则按 tabSize
-  let step = tabSize;
   const sampleEnd = Math.min(doc.lines, 200);
   for (let ln = 1; ln <= sampleEnd; ln++) {
     const m = measureLeadingCols(doc.line(ln).text, tabSize);
     if (!m.blank && !m.hasTab && m.cols % 4 === 2) {
-      step = 2;
-      break;
+      return 2;
     }
   }
+  return tabSize;
+}
 
+function buildIndentGuideDecorations(view: EditorView, tabSize: number, step: number): DecorationSet {
+  const doc = view.state.doc;
   const builder = new RangeSetBuilder<Decoration>();
   const seen = new Set<number>();
 
@@ -153,10 +165,26 @@ function buildIndentGuideDecorations(view: EditorView, tabSize: number): Decorat
       lineInfos.push({ ln, from: line.from, cols: m.cols, blank: m.blank });
     }
 
-    // 空行继承前后非空行的最小缩进层级，使参考线在空行处不断裂
+    // 向上/向下在视口外探查最近非空行，避免视口首尾的空行参考线断裂
     let prevCols = 0;
-    const nextColsArr = new Array<number>(lineInfos.length).fill(0);
+    for (let ln = startLn - 1, scanned = 0; ln >= 1 && scanned < 50; ln--, scanned++) {
+      const m = measureLeadingCols(doc.line(ln).text, tabSize);
+      if (!m.blank) {
+        prevCols = m.cols;
+        break;
+      }
+    }
     let nextCols = 0;
+    for (let ln = endLn + 1, scanned = 0; ln <= doc.lines && scanned < 50; ln++, scanned++) {
+      const m = measureLeadingCols(doc.line(ln).text, tabSize);
+      if (!m.blank) {
+        nextCols = m.cols;
+        break;
+      }
+    }
+
+    // 空行继承前后非空行的最小缩进层级，使参考线在空行处不断裂
+    const nextColsArr = new Array<number>(lineInfos.length).fill(0);
     for (let i = lineInfos.length - 1; i >= 0; i--) {
       if (!lineInfos[i].blank) nextCols = lineInfos[i].cols;
       nextColsArr[i] = nextCols;
@@ -188,12 +216,17 @@ function createIndentGuidesPlugin(tabSize: number) {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
+      private step: number;
       constructor(view: EditorView) {
-        this.decorations = buildIndentGuideDecorations(view, tabSize);
+        this.step = detectIndentStep(view.state.doc, tabSize);
+        this.decorations = buildIndentGuideDecorations(view, tabSize, this.step);
       }
       update(update: ViewUpdate) {
-        if (update.docChanged || update.viewportChanged) {
-          this.decorations = buildIndentGuideDecorations(update.view, tabSize);
+        if (update.docChanged) {
+          this.step = detectIndentStep(update.state.doc, tabSize);
+          this.decorations = buildIndentGuideDecorations(update.view, tabSize, this.step);
+        } else if (update.viewportChanged) {
+          this.decorations = buildIndentGuideDecorations(update.view, tabSize, this.step);
         }
       }
     },
@@ -394,6 +427,211 @@ const changeHistoryGutter = gutter({
   markers: (view) => view.state.field(modifiedLinesField),
 });
 
+const BRACKET_PAIRS: Record<string, string> = {
+  "(": ")",
+  "[": "]",
+  "{": "}",
+  '"': '"',
+  "'": "'",
+  "`": "`",
+};
+const BRACKET_CLOSERS = new Set([")", "]", "}", '"', "'", "`"]);
+const MD_SYNTAX_CHARS = new Set(["*", "_", "~"]);
+
+function createAutoCloseExtension(brackets: boolean, mdSyntax: boolean): Extension {
+  if (!brackets && !mdSyntax) return [];
+  return [
+    EditorView.inputHandler.of((view, _from, _to, text) => {
+      if (view.state.readOnly || text.length !== 1) return false;
+      const doc = view.state.doc;
+
+      // 行首输入 `* ` 启动无序列表时，自动去掉先前补全的尾随 `*`
+      if (mdSyntax && text === " ") {
+        const main = view.state.selection.main;
+        if (main.empty && main.from >= 1) {
+          const line = doc.lineAt(main.from);
+          const beforeInLine = doc.sliceString(line.from, main.from);
+          const nextChar = doc.sliceString(main.from, main.from + 1);
+          if (/^\s*\*$/.test(beforeInLine) && nextChar === "*") {
+            view.dispatch({
+              changes: { from: main.from, to: main.from + 1, insert: " " },
+              selection: EditorSelection.cursor(main.from + 1),
+              userEvent: "input.type",
+            });
+            return true;
+          }
+        }
+        return false;
+      }
+
+      const isBracketOpen = brackets && text in BRACKET_PAIRS;
+      const isBracketClose = brackets && BRACKET_CLOSERS.has(text);
+      const isMdChar = mdSyntax && MD_SYNTAX_CHARS.has(text);
+      if (!isBracketOpen && !isBracketClose && !isMdChar) return false;
+
+      let handled = false;
+      const tr = view.state.changeByRange((range) => {
+        if (!range.empty) {
+          const pair = isMdChar ? text : isBracketOpen ? BRACKET_PAIRS[text] : undefined;
+          if (!pair) return { range };
+          handled = true;
+          return {
+            changes: [
+              { from: range.from, insert: text },
+              { from: range.to, insert: pair },
+            ],
+            range: EditorSelection.range(range.from + 1, range.to + 1),
+          };
+        }
+
+        const nextChar = doc.sliceString(range.from, range.from + 1);
+        const prevChar = range.from > 0 ? doc.sliceString(range.from - 1, range.from) : "";
+
+        if (isMdChar) {
+          // 刚补全成 *|* / _|_ 后继续输入同符号（用于加粗 **|**），扩展为成对双标记
+          if (prevChar === text && nextChar === text) {
+            handled = true;
+            return {
+              changes: { from: range.from, insert: text + text },
+              range: EditorSelection.cursor(range.from + 1),
+            };
+          }
+          // 光标紧邻右侧结束标记时直接跳过，避免重复插入
+          if (nextChar === text && prevChar !== text) {
+            handled = true;
+            return { range: EditorSelection.cursor(range.from + 1) };
+          }
+          // 单词内部输入 `_`（如 snake_case）不自动补全
+          if (text === "_" && /\w/.test(prevChar)) {
+            return { range };
+          }
+          handled = true;
+          return {
+            changes: { from: range.from, insert: text + text },
+            range: EditorSelection.cursor(range.from + 1),
+          };
+        }
+
+        // 先判断越过右括号/右引号，再判断成对补全
+        if (isBracketClose && nextChar === text) {
+          handled = true;
+          return { range: EditorSelection.cursor(range.from + 1) };
+        }
+        if (isBracketOpen) {
+          if ((text === '"' || text === "'" || text === "`") && /\w/.test(prevChar)) {
+            return { range };
+          }
+          const close = BRACKET_PAIRS[text];
+          handled = true;
+          return {
+            changes: { from: range.from, insert: text + close },
+            range: EditorSelection.cursor(range.from + 1),
+          };
+        }
+        return { range };
+      });
+
+      if (!handled) return false;
+      view.dispatch(tr, { userEvent: "input.type" });
+      return true;
+    }),
+    Prec.high(
+      keymap.of([
+        {
+          key: "Backspace",
+          run: (view) => {
+            if (view.state.readOnly) return false;
+            const doc = view.state.doc;
+            let handled = false;
+            const tr = view.state.changeByRange((range) => {
+              if (!range.empty || range.from === 0 || range.from >= doc.length) {
+                return { range };
+              }
+              const pair = doc.sliceString(range.from - 1, range.from + 1);
+              const isBracketPair = brackets && BRACKET_PAIRS[pair[0]] === pair[1];
+              const isMdPair = mdSyntax && MD_SYNTAX_CHARS.has(pair[0]) && pair[0] === pair[1];
+              if (!isBracketPair && !isMdPair) return { range };
+              handled = true;
+              return {
+                changes: { from: range.from - 1, to: range.from + 1 },
+                range: EditorSelection.cursor(range.from - 1),
+              };
+            });
+            if (!handled) return false;
+            view.dispatch(tr, { userEvent: "delete.backward" });
+            return true;
+          },
+        },
+      ])
+    ),
+  ];
+}
+
+/** 计算给定缩进宽度下的前一个同级有序列表编号 */
+function findPrevOrderedNumber(doc: Text, lineNo: number, targetIndentLen: number): number | null {
+  for (let n = lineNo - 1; n >= 1; n--) {
+    const text = doc.line(n).text;
+    if (!text.trim()) continue;
+    const indentLen = text.match(/^(\s*)/)?.[1].length ?? 0;
+    if (indentLen < targetIndentLen) return null;
+    if (indentLen > targetIndentLen) continue;
+    const m = /^\s*(\d+)([.)])\s/.exec(text);
+    if (m) return Number(m[1]);
+    return null;
+  }
+  return null;
+}
+
+/** 智能列表：Tab / Shift-Tab 缩进时自动重算有序列表编号 */
+function createSmartListIndentExtension(tabSize: number, indentWithTabs: boolean): Extension {
+  const unit = indentWithTabs ? "\t" : " ".repeat(tabSize);
+  const adjustOrderedList = (view: EditorView, dir: 1 | -1): boolean => {
+    if (view.state.readOnly) return false;
+    const main = view.state.selection.main;
+    if (!main.empty) return false;
+    const doc = view.state.doc;
+    const line = doc.lineAt(main.from);
+    const m = /^(\s*)(\d+)([.)])(\s.*)$/.exec(line.text);
+    if (!m) return false;
+    const [, indent, numStr, punct, rest] = m;
+    let nextIndent = indent;
+    if (dir === 1) {
+      nextIndent = indent + unit;
+    } else {
+      if (!indent) return false;
+      if (indent.startsWith("\t")) {
+        nextIndent = indent.slice(1);
+      } else {
+        const removeLen = Math.min(indent.length, tabSize);
+        nextIndent = indent.slice(removeLen);
+      }
+    }
+    const prevNum = findPrevOrderedNumber(doc, line.number, nextIndent.length);
+    const nextNum = prevNum !== null ? prevNum + 1 : 1;
+    const nextNumStr = String(nextNum);
+    const newText = `${nextIndent}${nextNumStr}${punct}${rest}`;
+    const indentDelta = nextIndent.length - indent.length;
+    const numDelta = nextNumStr.length - numStr.length;
+    const newCursor = Math.max(
+      line.from + nextIndent.length,
+      Math.min(line.from + newText.length, main.from + indentDelta + numDelta)
+    );
+    view.dispatch({
+      changes: { from: line.from, to: line.to, insert: newText },
+      selection: EditorSelection.cursor(newCursor),
+      userEvent: dir === 1 ? "input.indent" : "delete.dedent",
+    });
+    return true;
+  };
+
+  return Prec.high(
+    keymap.of([
+      { key: "Tab", run: (view) => adjustOrderedList(view, 1) },
+      { key: "Shift-Tab", run: (view) => adjustOrderedList(view, -1) },
+    ])
+  );
+}
+
 interface Props {
   value: string;
   theme: "light" | "dark";
@@ -410,8 +648,16 @@ interface Props {
   indentWithTabs?: boolean;
   /** 是否自动换行 */
   wrap?: boolean;
+  /** 自动补全英文括号与引号 */
+  autoCloseBrackets?: boolean;
+  /** 自动补全 Markdown 粗体/斜体等语法标记 */
+  autoCloseMarkdown?: boolean;
+  /** 智能列表（回车续行与缩进重编号） */
+  smartLists?: boolean;
   /** 暴露 EditorView 实例给父组件（右键菜单复制/剪切/粘贴用） */
   editorRef?: { current: EditorView | null };
+  /** EditorView 挂载就绪回调（支持返回清理函数，兼容 StrictMode 双挂载） */
+  onEditorReady?: (view: EditorView) => (() => void) | void;
   /** 注册 CodeMirror 滚动容器（分屏滚动联动用） */
   onScroller?: (el: HTMLDivElement | null) => void;
   /** 是否只读（代码预览模式） */
@@ -434,12 +680,16 @@ export default function MarkdownEditor({
   onChange,
   onScroller,
   editorRef,
+  onEditorReady,
   language = "md",
   showLineNumbers = true,
   showIndentGuides = false,
   tabSize = 4,
   indentWithTabs = false,
   wrap = true,
+  autoCloseBrackets = true,
+  autoCloseMarkdown = true,
+  smartLists = true,
   readOnly = false,
   onPasteImage,
   onSelectionChange,
@@ -458,11 +708,15 @@ export default function MarkdownEditor({
   const tabSizeComp = useRef(new Compartment());
   const wrapComp = useRef(new Compartment());
   const readOnlyComp = useRef(new Compartment());
+  const autoCloseComp = useRef(new Compartment());
+  const smartListsComp = useRef(new Compartment());
   const lastSavedSyncedRef = useRef<string | null | undefined>(undefined);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onScrollerRef = useRef(onScroller);
   onScrollerRef.current = onScroller;
+  const onEditorReadyRef = useRef(onEditorReady);
+  onEditorReadyRef.current = onEditorReady;
   const onPasteImageRef = useRef(onPasteImage);
   onPasteImageRef.current = onPasteImage;
   const onSelectionChangeRef = useRef(onSelectionChange);
@@ -484,7 +738,7 @@ export default function MarkdownEditor({
         lineNumComp.current.of(showLineNumbers ? lineNumbers() : []),
         savedTextField,
         modifiedLinesField,
-        changeGutterComp.current.of(!readOnly && showLineNumbers ? changeHistoryGutter : []),
+        changeGutterComp.current.of(showLineNumbers ? changeHistoryGutter : []),
         history(),
         drawSelection(),
         indentOnInput(),
@@ -496,12 +750,20 @@ export default function MarkdownEditor({
           indentUnit.of(indentWithTabs ? "\t" : " ".repeat(tabSize)),
           EditorState.tabSize.of(tabSize),
         ]),
-        langComp.current.of(resolveLanguageExtension(language)),
+        langComp.current.of(resolveLanguageExtension(language, { smartLists })),
         wrapComp.current.of(wrap ? EditorView.lineWrapping : []),
         readOnlyComp.current.of([
           EditorState.readOnly.of(readOnly),
           EditorView.editable.of(!readOnly),
         ]),
+        autoCloseComp.current.of(
+          readOnly ? [] : createAutoCloseExtension(autoCloseBrackets, language === "md" && autoCloseMarkdown)
+        ),
+        smartListsComp.current.of(
+          !readOnly && language === "md" && smartLists
+            ? createSmartListIndentExtension(tabSize, indentWithTabs)
+            : []
+        ),
         // 页内查找：状态 + 命中高亮（无 keymap/panel，快捷键与 UI 由 App 层自绘）
         search(),
         mdCodeComp.current.of(language === "md" ? markdownCodePlugin : []),
@@ -566,6 +828,7 @@ export default function MarkdownEditor({
     viewRef.current = view;
     if (editorRef) editorRef.current = view;
     onScrollerRef.current?.(view.scrollDOM as HTMLDivElement);
+    const cleanupReady = onEditorReadyRef.current?.(view);
     let scrollRaf = 0;
     const onScroll = () => {
       if (!onScrollLineChangeRef.current || scrollRaf) return;
@@ -583,6 +846,7 @@ export default function MarkdownEditor({
     };
     view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      cleanupReady?.();
       if (scrollRaf) cancelAnimationFrame(scrollRaf);
       view.scrollDOM.removeEventListener("scroll", onScroll);
       onScrollerRef.current?.(null);
@@ -602,12 +866,32 @@ export default function MarkdownEditor({
   useEffect(() => {
     viewRef.current?.dispatch({
       effects: [
-        langComp.current.reconfigure(resolveLanguageExtension(language)),
+        langComp.current.reconfigure(resolveLanguageExtension(language, { smartLists })),
         mdCodeComp.current.reconfigure(language === "md" ? markdownCodePlugin : []),
-        indentGuidesComp.current.reconfigure(
-          language === "md" && showIndentGuides ? createIndentGuidesPlugin(tabSize) : []
+      ],
+    });
+  }, [language, smartLists]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: [
+        autoCloseComp.current.reconfigure(
+          readOnly ? [] : createAutoCloseExtension(autoCloseBrackets, language === "md" && autoCloseMarkdown)
+        ),
+        smartListsComp.current.reconfigure(
+          !readOnly && language === "md" && smartLists
+            ? createSmartListIndentExtension(tabSize, indentWithTabs)
+            : []
         ),
       ],
+    });
+  }, [readOnly, language, autoCloseBrackets, autoCloseMarkdown, smartLists, tabSize, indentWithTabs]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: indentGuidesComp.current.reconfigure(
+        language === "md" && showIndentGuides ? createIndentGuidesPlugin(tabSize) : []
+      ),
     });
   }, [language, showIndentGuides, tabSize]);
 
@@ -615,7 +899,7 @@ export default function MarkdownEditor({
     viewRef.current?.dispatch({
       effects: [
         lineNumComp.current.reconfigure(showLineNumbers ? lineNumbers() : []),
-        changeGutterComp.current.reconfigure(!readOnly && showLineNumbers ? changeHistoryGutter : []),
+        changeGutterComp.current.reconfigure(showLineNumbers ? changeHistoryGutter : []),
       ],
     });
   }, [showLineNumbers, readOnly]);
@@ -644,11 +928,13 @@ export default function MarkdownEditor({
     });
   }, [readOnly]);
 
-  // 合并文档切换与基准内容同步到同一事务，避免切换标签时先拿旧基准和新技术文档误比对一遍
+  // 合并文档切换与基准内容同步到同一事务，避免切换标签时先拿旧基准和新文档误比对一遍
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const docChanged = view.state.doc.toString() !== value;
+    // CodeMirror 内部会将 CRLF 归一为 LF，对比前先归一避免 Windows CRLF 文件挂载时误整篇重写导致光标归零
+    const normalizedValue = value.replace(/\r\n?/g, "\n");
+    const docChanged = view.state.doc.toString() !== normalizedValue;
     const nextSaved = savedValue ?? null;
     const savedChanged = lastSavedSyncedRef.current !== nextSaved;
     if (!docChanged && !savedChanged) return;
@@ -656,7 +942,7 @@ export default function MarkdownEditor({
     suppressOnChangeRef.current = true;
     try {
       view.dispatch({
-        ...(docChanged ? { changes: { from: 0, to: view.state.doc.length, insert: value } } : {}),
+        ...(docChanged ? { changes: { from: 0, to: view.state.doc.length, insert: normalizedValue } } : {}),
         ...(savedChanged ? { effects: syncSavedValueEffect.of(nextSaved) } : {}),
       });
     } finally {

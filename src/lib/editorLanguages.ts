@@ -220,8 +220,11 @@ export function languageNameForPath(path: string | null): string | null {
 }
 
 /** 把语言名解析为 CodeMirror 扩展；text/null 返回空扩展。 */
-export function resolveLanguageExtension(name: string | null | undefined): Extension {
+export function resolveLanguageExtension(
+  name: string | null | undefined,
+  options?: { smartLists?: boolean }
+): Extension {
   if (!name || name === "text") return [];
-  if (name === "md") return markdown({ base: markdownLanguage });
+  if (name === "md") return markdown({ base: markdownLanguage, addKeymap: options?.smartLists ?? true });
   return LANG_EXT[name] ?? [];
 }

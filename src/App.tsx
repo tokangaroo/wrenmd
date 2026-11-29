@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { EditorView } from "@codemirror/view";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
@@ -6,7 +6,22 @@ import { currentMonitor, getCurrentWindow, LogicalSize } from "@tauri-apps/api/w
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { resolveContentWidths, type DocKind, type FileEntry, type OpenDoc, type SessionDraft, type Settings } from "./types";
 import { api } from "./lib/tauri";
-import { renderMarkdown, enhanceRendered, scanTaskLines } from "./lib/markdown";
+import {
+  renderMarkdown,
+  enhanceRendered,
+  scanTaskLines,
+  extractMarkdownOutline,
+  findHeadingAtOrBefore,
+  revealFoldedElement,
+  type OutlineItem,
+} from "./lib/markdown";
+import {
+  capturePreviewAnchor,
+  captureEditorAnchor,
+  applyAnchorToPreview,
+  applyAnchorToEditor,
+  type ModeSyncAnchor,
+} from "./lib/modeSync";
 import Sidebar from "./components/Sidebar";
 import Icon from "./components/Icon";
 import ContextMenu, { type MenuItem } from "./components/ContextMenu";
@@ -106,8 +121,8 @@ function compileIgnoreMatchers(patterns: string[]): ((relPath: string, name: str
       }
       continue;
     }
-    // 含正则元字符（且非纯 glob）时按正则匹配
-    if (/[\\^$()[\]{}|+]/.test(rule) || /\.\*/.test(rule)) {
+    // 含正则元字符（排除 Windows 路径反斜杠）时按正则匹配
+    if (/[\^$()[\]{}|+]/.test(rule) || /\.\*/.test(rule)) {
       try {
         const re = new RegExp(rule);
         matchers.push((relPath, name) => re.test(relPath) || re.test(name));
@@ -116,49 +131,37 @@ function compileIgnoreMatchers(patterns: string[]): ((relPath: string, name: str
       }
       continue;
     }
-    // 简单通配符 * / ?
+    // 简单通配符 ** / * / ?（用占位符隔离 **，避免后续单 * 替换破坏 .*）
     if (/[*?]/.test(rule)) {
-      const escaped = rule
-        .replace(/\\/g, "/")
-        .replace(/^\/+/, "")
+      const dirOnly = /[\\/]$/.test(rule);
+      const cleaned = rule.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+      if (!cleaned) continue;
+      const escaped = cleaned
         .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-        .replace(/\*\*/g, ".*")
+        .replace(/\*\*\//g, "\0GLOBSTAR_DIR\0")
+        .replace(/\*\*/g, "\0GLOBSTAR\0")
         .replace(/\*/g, "[^/]*")
-        .replace(/\?/g, "[^/]");
+        .replace(/\?/g, "[^/]")
+        .replace(/\0GLOBSTAR_DIR\0/g, "(?:.+/)?")
+        .replace(/\0GLOBSTAR\0/g, ".*");
       const re = new RegExp(`^${escaped}$`);
-      matchers.push((relPath, name) => re.test(relPath) || re.test(name));
+      matchers.push((relPath, name, isDir) => {
+        if (dirOnly && !isDir) return false;
+        return re.test(relPath) || re.test(name);
+      });
       continue;
     }
-    // 普通路径或文件/目录名
+    // 普通路径或文件/目录名（保留尾斜杠“仅目录”语义）
+    const dirOnly = /[\\/]$/.test(rule);
     const norm = rule.replace(/\\/g, "/").replace(/^\.\/+|^\/+|\/+$/g, "");
     if (!norm) continue;
-    matchers.push(
-      (relPath, name) => relPath === norm || relPath.startsWith(`${norm}/`) || name === norm
-    );
+    matchers.push((relPath, name, isDir) => {
+      if (relPath.startsWith(`${norm}/`)) return true;
+      if (dirOnly && !isDir) return false;
+      return relPath === norm || name === norm;
+    });
   }
   return matchers;
-}
-
-function findHeadingLineAtOrBefore(content: string, targetLine: number): number | null {
-  const lines = content.split(/\r?\n/);
-  const limit = Math.min(targetLine, lines.length);
-  let fence: string | null = null;
-  let lastHeading: number | null = null;
-  for (let i = 0; i < limit; i++) {
-    const trimmed = lines[i].trimStart();
-    const fm = /^(```+|~~~+)/.exec(trimmed);
-    if (fm) {
-      const m = fm[1][0];
-      if (!fence) fence = m;
-      else if (fence === m) fence = null;
-      continue;
-    }
-    if (fence) continue;
-    if (/^(#{1,6})[ \t]+.+/.test(trimmed)) {
-      lastHeading = i + 1;
-    }
-  }
-  return lastHeading;
 }
 
 function filterWorkspaceTree(
@@ -297,7 +300,6 @@ export default function App() {
   const [sidebarVisible, setSidebarVisible] = useState(false);
   const [theme, setTheme] = useState<Theme>("system");
   const [systemDark, setSystemDark] = useState(false);
-  const [html, setHtml] = useState("");
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showQuickSwitcher, setShowQuickSwitcher] = useState(false);
@@ -314,10 +316,11 @@ export default function App() {
 
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
-  const renderedPathRef = useRef<string | null>(null);
   const mdRef = useRef<HTMLDivElement>(null);
   // 纯文本预览的 <pre>(页内查找在预览模式的高亮容器)
   const plainViewRef = useRef<HTMLPreElement>(null);
+  // 预览/编辑模式切换时待同步定位的视口锚点
+  const pendingModeSyncRef = useRef<ModeSyncAnchor | null>(null);
   const savedContentRef = useRef<Record<string, string>>({});
   // 正在异步读取中的文件路径（防止双击侧栏等并发调用打开重复 id 标签）
   const openingPathsRef = useRef<Map<string, Promise<void>>>(new Map());
@@ -371,8 +374,10 @@ export default function App() {
   const settingsLoadedRef = useRef(false);
   const pendingSettingsPatchRef = useRef<Partial<Settings> | null>(null);
   // 串行合并写盘队列（始终只落最新快照，避免并发乱序覆盖）
-  const saveInFlightRef = useRef(false);
+  const savePromiseRef = useRef<Promise<void> | null>(null);
   const queuedSettingsRef = useRef<Settings | null>(null);
+  // 启动会话恢复完成后才允许自动持久化草稿，防止慢盘启动时用空 docs 清空 config.json
+  const sessionRestoredRef = useRef(false);
   // 启动恢复窗口尺寸完成后才允许 onResized 落盘，并共享最新已知窗口状态
   const windowRestoredRef = useRef(false);
   const lastWindowStateRef = useRef({ max: false, w: 0, h: 0 });
@@ -393,6 +398,12 @@ export default function App() {
   currentPathRef.current = currentPath;
   // 选中字符数由 FloatingStats 独立维护，避免选区变化触发 App 重渲染从而打断 dangerouslySetInnerHTML 内的文本选择
   const setEditorSelectedRef = useRef<((n: number) => void) | null>(null);
+  // 同步派生阅读模式 HTML，避免从编辑切回预览时首帧空白导致滚动定位落空
+  const html = useMemo(() => {
+    if (kind !== "md" || mode !== "read") return "";
+    const fileDir = currentPath ? dirname(currentPath) : undefined;
+    return renderMarkdown(content, fileDir);
+  }, [content, mode, kind, currentPath]);
   const htmlObj = useMemo(() => ({ __html: html }), [html]);
 
   const resolvedTheme: "light" | "dark" = useMemo(
@@ -400,7 +411,8 @@ export default function App() {
     [theme, systemDark]
   );
   const lineNumbersOn = settings.lineNumbers ?? true;
-  const foldable = settings.foldable ?? true;
+  const foldHeading = settings.foldHeading ?? settings.foldable ?? true;
+  const foldIndent = settings.foldIndent ?? settings.foldable ?? true;
   const indentGuides = settings.indentGuides ?? true;
   const savedValue = active
     ? active.dirty
@@ -409,6 +421,16 @@ export default function App() {
     : undefined;
   const tabSize = settings.tabSize ?? 4;
   const indentWithTabs = settings.indentWithTabs ?? false;
+  const autoCloseBrackets = settings.autoCloseBrackets ?? true;
+  const autoCloseMarkdown = settings.autoCloseMarkdown ?? true;
+  const smartLists = settings.smartLists ?? true;
+  const zoomScale =
+    typeof settings.zoomScale === "number" && Number.isFinite(settings.zoomScale)
+      ? Math.min(150, Math.max(50, Math.round(settings.zoomScale)))
+      : 100;
+  useEffect(() => {
+    void getCurrentWebview().setZoom(zoomScale / 100).catch(() => {});
+  }, [zoomScale]);
   const detectAllFiles = settings.detectAllFiles ?? true;
   const folderCountMode = settings.folderCountMode ?? "md";
   const ignoredFiles = settings.ignoredFiles ?? [];
@@ -436,26 +458,24 @@ export default function App() {
     getCurrentWindow().setTitle(name ? `${name} - WrenMD` : "WrenMD");
   }, []);
 
-  const flushSettingsToDisk = useCallback((snapshot: Settings) => {
-    if (!isMain) return;
+  const flushSettingsToDisk = useCallback((snapshot: Settings): Promise<void> => {
+    if (!isMain) return Promise.resolve();
     queuedSettingsRef.current = snapshot;
-    if (saveInFlightRef.current) return;
-    saveInFlightRef.current = true;
-    void (async () => {
+    if (savePromiseRef.current) return savePromiseRef.current;
+    const runner = (async () => {
       try {
         while (queuedSettingsRef.current) {
           const next = queuedSettingsRef.current;
           queuedSettingsRef.current = null;
-          try {
-            await api.saveSettings(next);
-          } catch (e) {
-            console.error("保存配置失败", e);
-          }
+          await api.saveSettings(next);
         }
       } finally {
-        saveInFlightRef.current = false;
+        savePromiseRef.current = null;
       }
     })();
+    savePromiseRef.current = runner;
+    runner.catch((e) => console.error("保存配置失败", e));
+    return runner;
   }, []);
 
   // 设置页打开时窗口标题切换为「设置」，关闭后恢复当前文档
@@ -498,10 +518,11 @@ export default function App() {
       if (isMain && effective.restoreSession) {
         const paths = [...new Set((effective.openDocs ?? []).filter(Boolean))];
         const drafts = effective.sessionDrafts ?? [];
+        const normKey = (p: string) => (isWindows ? p.toLowerCase() : p);
         const draftByPath = new Map<string, SessionDraft>();
         const untitledDrafts: SessionDraft[] = [];
         for (const d of drafts) {
-          if (d.path) draftByPath.set(d.path, d);
+          if (d.path) draftByPath.set(normKey(d.path), d);
           else untitledDrafts.push(d);
         }
         if (paths.length || untitledDrafts.length) {
@@ -547,7 +568,7 @@ export default function App() {
             const k = kindFromPath(p);
             if (k === "md" || k === "text") {
               const diskText = textMap.get(p);
-              const draft = draftByPath.get(p);
+              const draft = draftByPath.get(normKey(p));
               if (diskText === undefined && !draft) continue; // 文件已删除且无草稿，跳过
               if (draft) {
                 savedContentRef.current[p] = draft.savedContent ?? diskText ?? draft.content;
@@ -584,6 +605,7 @@ export default function App() {
             }
           }
           for (const d of untitledDrafts) {
+            savedContentRef.current[d.id] = d.savedContent ?? "";
             restored.push({
               id: d.id,
               path: null,
@@ -619,6 +641,7 @@ export default function App() {
           }
         }
       }
+      if (!cancelled) sessionRestoredRef.current = true;
       // 启动文件夹与会话独立：上次的 / 固定的 / 不打开
       if (isMain) {
         const mode = effective.startupFolder ?? "none";
@@ -691,7 +714,7 @@ export default function App() {
     };
   }, [flushSettingsToDisk]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
   }, [resolvedTheme]);
 
@@ -828,19 +851,24 @@ export default function App() {
     [saveSettings, buildSessionDrafts]
   );
 
-  // 开启「继续上一个会话」时，防抖自动同步未保存草稿，防止异常退出丢失
+  // 开启「继续上一个会话」时，防抖自动同步未保存草稿，防止异常退出丢失；
+  // 仅在启动会话恢复完成后才允许触发，且直接走串行写盘队列，避免每次击键引发 setSettings 全量重渲染
   useEffect(() => {
-    if (!isMain || !settings.restoreSession) return;
+    if (!isMain || !settings.restoreSession || !sessionRestoredRef.current) return;
     const timer = window.setTimeout(() => {
-      saveSettings({
+      if (!sessionRestoredRef.current || !settingsRef.current.restoreSession) return;
+      const snapshot: Settings = {
+        ...settingsRef.current,
         openDocs: docsRef.current.map((d) => d.path).filter((p): p is string => Boolean(p)),
         activePath: docsRef.current.find((d) => d.id === activeIdRef.current)?.path ?? null,
         activeDocId: activeIdRef.current,
         sessionDrafts: buildSessionDrafts(),
-      });
+      };
+      settingsRef.current = snapshot;
+      void flushSettingsToDisk(snapshot);
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [docs, activeId, settings.restoreSession, saveSettings, buildSessionDrafts]);
+  }, [docs, activeId, settings.restoreSession, flushSettingsToDisk, buildSessionDrafts]);
 
   const addRecent = useCallback(
     (path: string) => {
@@ -949,7 +977,8 @@ export default function App() {
   // 设置页变更：持久化 + 同步派生 state（主题需同步 resolvedTheme）
   const updateSettings = useCallback(
     (patch: Partial<Settings>) => {
-      saveSettings(patch);
+      const normalized = patch.restoreSession === false ? { ...patch, sessionDrafts: [] } : patch;
+      saveSettings(normalized);
       if (patch.theme) setTheme(patch.theme);
       if (patch.newFileMenuEnabled !== undefined || patch.newFileTypes !== undefined) {
         void applyNewFileMenu(patch);
@@ -1496,7 +1525,8 @@ export default function App() {
           activeDocId: activeIdRef.current,
           sessionDrafts: buildSessionDrafts(),
         };
-        await api.saveSettings(snapshot);
+        settingsRef.current = snapshot;
+        await flushSettingsToDisk(snapshot);
         closingRef.current = true;
         await getCurrentWindow().destroy();
       } catch (e) {
@@ -1636,8 +1666,41 @@ export default function App() {
 
 
   const toggleSource = useCallback(() => {
+    const docId = activeIdRef.current;
+    let anchor: ModeSyncAnchor | null = null;
+    if (docId) {
+      if (mode === "read") {
+        if (kind === "md") {
+          const scrollEl = contentScrollRef.current;
+          const host = mdRef.current;
+          if (scrollEl && host) {
+            anchor = capturePreviewAnchor(scrollEl, host, docId);
+          }
+        } else if (kind === "text" && plainViewRef.current) {
+          const el = plainViewRef.current.parentElement;
+          if (el) {
+            if (el.scrollTop <= 4) {
+              anchor = { docId, line: 1, viewportOffset: 32, atTop: true };
+            } else {
+              const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+              const totalLines = Math.max(1, contentRef.current.split("\n").length);
+              const line = Math.max(1, 1 + (el.scrollTop / maxScroll) * (totalLines - 1));
+              anchor = { docId, line, viewportOffset: 32 };
+            }
+          }
+        }
+      } else {
+        // 代码文件 read/edit 共用同一个已挂载 CodeMirror 实例，滚动位置天然保留，无需二次定位
+        const sameEditorInstance = kind === "text" && !csvToggle && editorLanguage !== "text";
+        const view = editorViewRef.current;
+        if (view && !sameEditorInstance) {
+          anchor = captureEditorAnchor(view, docId);
+        }
+      }
+    }
+    pendingModeSyncRef.current = anchor;
     updateActive({ mode: mode === "read" ? "edit" : "read" });
-  }, [updateActive, mode]);
+  }, [updateActive, mode, kind, csvToggle, editorLanguage]);
 
   const toggleSidebar = useCallback(() => {
     setSidebarVisible((prev) => {
@@ -1657,12 +1720,22 @@ export default function App() {
       const lines = cur.split("\n");
       const target = lines[line];
       if (target === undefined) return;
-      const nextLine = target.replace(
-        /^(\s*(?:[-*+]|\d+[.)])\s+)\[[ xX]\]/,
-        `$1[${checked ? "x" : " "}]`
-      );
+      const taskRe = /^(\s*(?:[-*+]|\d+[.)])\s+)\[[ xX]\]/;
+      const mark = checked ? "x" : " ";
+      const nextLine = target.replace(taskRe, `$1[${mark}]`);
       if (nextLine === target) return;
       lines[line] = nextLine;
+      // 同步勾选/取消勾选当前任务下的所有缩进子任务
+      const baseIndent = target.match(/^(\s*)/)?.[1].length ?? 0;
+      for (let i = line + 1; i < lines.length; i++) {
+        const sub = lines[i];
+        if (!sub.trim()) continue;
+        const subIndent = sub.match(/^(\s*)/)?.[1].length ?? 0;
+        if (subIndent <= baseIndent) break;
+        if (taskRe.test(sub)) {
+          lines[i] = sub.replace(taskRe, `$1[${mark}]`);
+        }
+      }
       const next = lines.join("\n");
       updateActive({ content: next });
       api.writeTextFile(path, next).catch(() => updateActive({ dirty: true }));
@@ -1670,41 +1743,121 @@ export default function App() {
     [updateActive]
   );
 
-  // 渲染阅读模式（同文档重渲染保持滚动）；仅 Markdown 走渲染，纯文本直接展示原文
-  useEffect(() => {
-    if (kind !== "md" || mode !== "read") {
-      setHtml("");
-      return;
-    }
-    const path = currentPathRef.current;
-    const fileDir = path ? dirname(path) : undefined;
-    const scrollEl = contentScrollRef.current;
-    const prevTop = scrollEl?.scrollTop ?? 0;
-    const sameDoc = renderedPathRef.current === path;
-    renderedPathRef.current = path;
-      setHtml(renderMarkdown(content, fileDir));
-    if (sameDoc && scrollEl) {
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          scrollEl.scrollTop = prevTop;
-        });
-      });
-    }
-  }, [content, mode, kind]);
-
   useEffect(() => {
     setActiveOutlineLine(null);
   }, [activeId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (kind !== "md" || mode !== "read" || !mdRef.current) return;
-    enhanceRendered(mdRef.current, resolvedTheme, {
+    const host = mdRef.current;
+    const scrollEl = contentScrollRef.current;
+    const pending =
+      pendingModeSyncRef.current && pendingModeSyncRef.current.docId === activeId
+        ? pendingModeSyncRef.current
+        : null;
+    if (pending) {
+      ignoreScrollFollowRef.current = performance.now() + 500;
+    }
+
+    let cancelled = false;
+    let userInteracted = false;
+    let consumeRaf = 0;
+    let settleRaf = 0;
+    const markInteracted = () => {
+      userInteracted = true;
+    };
+
+    const enhancePromise = enhanceRendered(host, resolvedTheme, {
       taskLines,
       onTaskToggle: toggleTask,
       onToast: showToast,
-      foldable,
+      foldHeading,
+      foldIndent,
     });
-  }, [html, mode, kind, resolvedTheme, taskLines, toggleTask, showToast, foldable]);
+
+    const cleanupImgListeners: Array<() => void> = [];
+    if (pending && scrollEl) {
+      scrollEl.addEventListener("wheel", markInteracted, { passive: true, once: true });
+      scrollEl.addEventListener("pointerdown", markInteracted, { passive: true, once: true });
+      scrollEl.addEventListener("touchstart", markInteracted, { passive: true, once: true });
+      // 首帧绘制前先同步定位，避免闪现文档顶部
+      applyAnchorToPreview(scrollEl, host, pending);
+      consumeRaf = requestAnimationFrame(() => {
+        if (!cancelled && pendingModeSyncRef.current === pending) {
+          pendingModeSyncRef.current = null;
+        }
+      });
+
+      // 未完成加载的图片落定后若用户尚未手动滚动，自动补齐高度漂移
+      host.querySelectorAll<HTMLImageElement>("img").forEach((img) => {
+        if (img.complete) return;
+        const onLoad = () => {
+          if (!cancelled && !userInteracted) {
+            applyAnchorToPreview(scrollEl, host, pending);
+          }
+        };
+        img.addEventListener("load", onLoad, { once: true });
+        cleanupImgListeners.push(() => img.removeEventListener("load", onLoad));
+      });
+    }
+
+    // Mermaid 图表异步渲染完成后高度可能变化，需按同一锚点重新对齐
+    void enhancePromise.then(() => {
+      if (cancelled || !pending || !scrollEl || userInteracted) return;
+      applyAnchorToPreview(scrollEl, host, pending);
+      settleRaf = requestAnimationFrame(() => {
+        if (!cancelled && !userInteracted) {
+          applyAnchorToPreview(scrollEl, host, pending);
+        }
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (consumeRaf) cancelAnimationFrame(consumeRaf);
+      if (settleRaf) cancelAnimationFrame(settleRaf);
+      if (pending && scrollEl) {
+        scrollEl.removeEventListener("wheel", markInteracted);
+        scrollEl.removeEventListener("pointerdown", markInteracted);
+        scrollEl.removeEventListener("touchstart", markInteracted);
+      }
+      for (const fn of cleanupImgListeners) fn();
+    };
+  }, [html, mode, kind, activeId, resolvedTheme, taskLines, toggleTask, showToast, foldHeading, foldIndent]);
+
+  // CodeMirror 挂载就绪时消费模式切换锚点（挂载期回调天然兼容 React StrictMode 双挂载）
+  const handleEditorReady = useCallback(
+    (view: EditorView) => {
+      const pending = pendingModeSyncRef.current;
+      if (!pending || pending.docId !== activeIdRef.current) return;
+      ignoreScrollFollowRef.current = performance.now() + 500;
+      return applyAnchorToEditor(view, pending, mode === "edit", () => {
+        if (pendingModeSyncRef.current === pending) {
+          pendingModeSyncRef.current = null;
+        }
+      });
+    },
+    [mode]
+  );
+
+  // 切换到纯文本 <pre> 阅读模式时的兜底定位
+  useEffect(() => {
+    const pending = pendingModeSyncRef.current;
+    if (!pending || pending.docId !== activeId) return;
+    if (mode === "read" && kind === "text" && plainViewRef.current) {
+      pendingModeSyncRef.current = null;
+      const el = plainViewRef.current.parentElement;
+      if (el) {
+        if (pending.atTop || pending.line <= 1) {
+          el.scrollTop = 0;
+        } else {
+          const totalLines = Math.max(1, contentRef.current.split("\n").length);
+          const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+          el.scrollTop = Math.round(((pending.line - 1) / Math.max(1, totalLines - 1)) * maxScroll);
+        }
+      }
+    }
+  }, [mode, kind, activeId]);
 
   // 预览视图：选区变化或点击标题/段落时同步左侧大纲选中项
   const syncOutlineFromNode = useCallback((node: Node | null) => {
@@ -2143,8 +2296,8 @@ export default function App() {
       return;
     }
 
-    // 只读代码预览（CodeMirror 渲染）：用编辑器的选区/点击坐标解析精确行号
-    if (kind === "text" && !csvView && editorLanguage !== "text") {
+    // 只读纯文本/代码预览（CodeMirror 渲染）：用编辑器的选区/点击坐标解析精确行号
+    if (kind === "text" && !csvView) {
       const view = editorViewRef.current;
       const pos = view?.posAtCoords({ x: e.clientX, y: e.clientY }) ?? null;
       const clickedLine = pos !== null && view ? view.state.doc.lineAt(pos).number : null;
@@ -2314,6 +2467,7 @@ export default function App() {
             }
           }
           if (best) {
+            revealFoldedElement(host, best);
             best.scrollIntoView({ block: "center" });
             return;
           }
@@ -2416,8 +2570,14 @@ export default function App() {
     return cjk + words;
   }, [content]);
   const totalLines = useMemo(() => countLines(content), [content]);
+  const outlineItems = useMemo<OutlineItem[]>(
+    () => (kind === "md" && content ? extractMarkdownOutline(content) : []),
+    [kind, content]
+  );
+  const outlineItemsRef = useRef<OutlineItem[]>(outlineItems);
+  outlineItemsRef.current = outlineItems;
   const isCodeMirrorView =
-    mode === "edit" || (kind === "text" && !csvView && editorLanguage !== "text");
+    mode === "edit" || (kind === "text" && !csvView);
 
   return (
     <div className={`app${dragOver ? " dragging" : ""}`}>
@@ -2506,8 +2666,11 @@ export default function App() {
             askConfirm={askConfirm}
             askPrompt={askPrompt}
             onToast={showToast}
+            activeDocId={activeId}
+            activeName={active?.name}
             activeKind={active ? kind : undefined}
             activeContent={active ? content : undefined}
+            outlineItems={outlineItems}
             activeWordCount={active ? wordCount : undefined}
             folderCountMode={folderCountMode}
             activeOutlineLine={activeOutlineLine}
@@ -2515,6 +2678,14 @@ export default function App() {
             onJumpToLine={(line) => {
               ignoreScrollFollowRef.current = performance.now() + 350;
               jumpToLine(line);
+            }}
+            onScrollEdge={(edge) => {
+              const scroller = editorViewRef.current?.scrollDOM ?? contentScrollRef.current;
+              if (!scroller) return;
+              scroller.scrollTo({
+                top: edge === "top" ? 0 : scroller.scrollHeight,
+                behavior: "smooth",
+              });
             }}
           />
         )}
@@ -2666,23 +2837,22 @@ export default function App() {
                 <UnsupportedView path={currentPath!} onReveal={(p) => revealInFinder(p)} />
               ) : kind === "text" ? (
                 mode === "read" && csvView && csvRows ? (
-                  <CsvTable rows={csvRows} onCopy={(tsv, n) => void copyCsvRows(tsv, n)} />
-                ) : mode === "read" && editorLanguage === "text" ? (
-                  <div className="content-scroll">
-                    <pre ref={plainViewRef} className={`plain-view${codeWrap ? "" : " nowrap"}`}>
-                      {content}
-                    </pre>
-                  </div>
+                  <CsvTable key={active.id} rows={csvRows} onCopy={(tsv, n) => void copyCsvRows(tsv, n)} />
                 ) : (
                   <MarkdownEditor
+                    key={active.id}
                     value={content}
                     theme={resolvedTheme}
                     language={editorLanguage}
                     editorRef={editorViewRef}
+                    onEditorReady={handleEditorReady}
                     showLineNumbers={lineNumbersOn}
                     tabSize={tabSize}
                     indentWithTabs={indentWithTabs}
                     wrap={codeWrap}
+                    autoCloseBrackets={autoCloseBrackets}
+                    autoCloseMarkdown={autoCloseMarkdown}
+                    smartLists={smartLists}
                     readOnly={mode === "read"}
                     savedValue={savedValue}
                     onChange={(v) => updateActive({ content: v, dirty: true })}
@@ -2690,7 +2860,7 @@ export default function App() {
                   />
                 )
               ) : mode === "read" ? (
-                <div className="content-scroll" ref={contentScrollRef}>
+                <div key={active.id} className="content-scroll" ref={contentScrollRef}>
                   <div
                     className={`md-container markdown-body${resolvedTheme === "dark" ? " dark" : ""}${
                       markdownFont === "sans" ? " font-sans" : ""
@@ -2702,24 +2872,29 @@ export default function App() {
                 </div>
               ) : (
                 <MarkdownEditor
+                  key={active.id}
                   value={content}
                   theme={resolvedTheme}
                   editorRef={editorViewRef}
+                  onEditorReady={handleEditorReady}
                   showLineNumbers={lineNumbersOn}
                   showIndentGuides={indentGuides}
                   tabSize={tabSize}
                   indentWithTabs={indentWithTabs}
                   wrap={editorWrap}
+                  autoCloseBrackets={autoCloseBrackets}
+                  autoCloseMarkdown={autoCloseMarkdown}
+                  smartLists={smartLists}
                   savedValue={savedValue}
                   onChange={(v) => updateActive({ content: v, dirty: true })}
                   onPasteImage={pasteImage}
                   onSelectionChange={(n) => setEditorSelectedRef.current?.(n)}
                   onCursorLineChange={(line) =>
-                    setActiveOutlineLine(findHeadingLineAtOrBefore(contentRef.current, line))
+                    setActiveOutlineLine(findHeadingAtOrBefore(outlineItemsRef.current, line))
                   }
                   onScrollLineChange={(line) => {
                     if (performance.now() < ignoreScrollFollowRef.current) return;
-                    setActiveOutlineLine(findHeadingLineAtOrBefore(contentRef.current, line));
+                    setActiveOutlineLine(findHeadingAtOrBefore(outlineItemsRef.current, line));
                   }}
                 />
               )
@@ -2984,10 +3159,9 @@ function FloatingStats({
   return (
     <div
       className="floating-stats"
-      title={`${totalLines} 行 · ${selectedChars > 0 ? `已选 ${selectedChars} 字符 · ` : ""}${wordCount} 字数 · ${charCount} 字符`}
+      title={`${totalLines} 行 · 已选 ${selectedChars} 字符 · ${charCount} 字符 · ${wordCount} 字数`}
     >
-      {selectedChars > 0 && <>已选 {selectedChars} 字符 &nbsp; </>}
-      {wordCount} 字数 &nbsp; {charCount} 字符
+      已选 {selectedChars} 字符 &nbsp; {charCount} 字符 &nbsp; {wordCount} 字数
     </div>
   );
 }

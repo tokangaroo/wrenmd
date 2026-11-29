@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { DEFAULT_CONTENT_WIDTHS, resolveContentWidths, type ImageHostConfig, type ImageRecord, type Settings } from "../types";
@@ -71,6 +71,16 @@ export default function SettingsView({
     max_entries: number;
   } | null>(null);
   const [systemFonts, setSystemFonts] = useState<string[]>(() => cachedSystemFonts ?? []);
+  const allFonts = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const f of ["MiSans", "JetBrainsMapleMono", ...systemFonts]) {
+      const k = f.toLowerCase();
+      if (!map.has(k)) map.set(k, f);
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.localeCompare(b, "en", { sensitivity: "base" })
+    );
+  }, [systemFonts]);
 
   useEffect(() => {
     if (section !== "appearance" || cachedSystemFonts !== null) return;
@@ -141,13 +151,17 @@ export default function SettingsView({
     setFontSizeDraft(String(fontSize));
   }, [fontSize]);
   const lineNumbers = settings.lineNumbers ?? true;
-  const foldable = settings.foldable ?? true;
+  const foldHeading = settings.foldHeading ?? settings.foldable ?? true;
+  const foldIndent = settings.foldIndent ?? settings.foldable ?? true;
   const indentGuides = settings.indentGuides ?? true;
   const tabSize: number = settings.tabSize ?? 4;
   const tabSizeValue: TabSize = tabSize === 2 ? "2" : "4";
   const indentWithTabs = settings.indentWithTabs ?? false;
   const editorWrap = settings.editorWrap ?? true;
   const codeWrap = settings.codeWrap ?? settings.plainTextWrap ?? false;
+  const autoCloseBrackets = settings.autoCloseBrackets ?? true;
+  const autoCloseMarkdown = settings.autoCloseMarkdown ?? true;
+  const smartLists = settings.smartLists ?? true;
   const contentWidth: ContentWidth = settings.contentWidth ?? "normal";
   const resolvedWidths = resolveContentWidths(settings.contentWidths);
   const [widthDrafts, setWidthDrafts] = useState<{ compact: string; normal: string; wide: string }>(() => ({
@@ -221,11 +235,54 @@ export default function SettingsView({
   };
   const showRecent = settings.showRecentFiles ?? true;
   const restoreSession = settings.restoreSession ?? false;
+  const zoomScale =
+    typeof settings.zoomScale === "number" && Number.isFinite(settings.zoomScale)
+      ? Math.min(150, Math.max(50, Math.round(settings.zoomScale)))
+      : 100;
+  // 拖动滑块期间只更新本地草稿数值，松手后再提交 setZoom，避免缩放导致滑块位置变化引发反馈抖动
+  const [zoomDraft, setZoomDraft] = useState(zoomScale);
+  const zoomDraftRef = useRef(zoomScale);
+  const zoomDraggingRef = useRef(false);
+  useEffect(() => {
+    if (!zoomDraggingRef.current) {
+      setZoomDraft(zoomScale);
+      zoomDraftRef.current = zoomScale;
+    }
+  }, [zoomScale]);
+  const commitZoom = useCallback(() => {
+    if (!zoomDraggingRef.current) return;
+    zoomDraggingRef.current = false;
+    const next = zoomDraftRef.current;
+    if (next !== zoomScale) {
+      onChange({ zoomScale: next });
+    }
+  }, [zoomScale, onChange]);
+  useEffect(() => {
+    window.addEventListener("pointerup", commitZoom);
+    window.addEventListener("pointercancel", commitZoom);
+    return () => {
+      window.removeEventListener("pointerup", commitZoom);
+      window.removeEventListener("pointercancel", commitZoom);
+    };
+  }, [commitZoom]);
   const startupFolder = settings.startupFolder ?? "none";
   const startupFolderPath = settings.startupFolderPath ?? "";
   const detectAllFiles = settings.detectAllFiles ?? true;
   const folderCountMode = settings.folderCountMode ?? "md";
   const [ignoredDraft, setIgnoredDraft] = useState(() => (settings.ignoredFiles ?? []).join("\n"));
+  const ignoredTimerRef = useRef<number | null>(null);
+  const parseIgnoredList = (raw: string) =>
+    raw
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  const commitIgnored = (raw: string) => {
+    if (ignoredTimerRef.current !== null) {
+      window.clearTimeout(ignoredTimerRef.current);
+      ignoredTimerRef.current = null;
+    }
+    onChange({ ignoredFiles: parseIgnoredList(raw) });
+  };
   useEffect(() => {
     const joined = (settings.ignoredFiles ?? []).join("\n");
     setIgnoredDraft((prev) => {
@@ -233,6 +290,12 @@ export default function SettingsView({
       return prevNorm === joined ? prev : joined;
     });
   }, [settings.ignoredFiles]);
+  useEffect(
+    () => () => {
+      if (ignoredTimerRef.current !== null) window.clearTimeout(ignoredTimerRef.current);
+    },
+    []
+  );
   const newFileType: NewType = settings.newFileType ?? "md";
   const menuOn = settings.newFileMenuEnabled ?? false;
   const types: NewType[] = (settings.newFileTypes ?? ["md", "txt"]) as NewType[];
@@ -429,12 +492,52 @@ export default function SettingsView({
             </Row>
             <Row title="最近打开记录" desc="清空所有最近打开历史，清除后不可恢复">
               <button
-                className="toolbar-btn danger"
+                className="toolbar-btn active"
                 onClick={onClearRecent}
                 disabled={!settings.recentFiles?.length}
               >
                 清除记录
               </button>
+            </Row>
+            <Row title="缩放比例" desc="控制应用程序的整体缩放比例（拖动松手后生效）">
+              <div className="settings-zoom">
+                <button
+                  type="button"
+                  className="settings-zoom-reset"
+                  title="重置为 100%"
+                  aria-label="重置缩放比例"
+                  disabled={zoomDraft === 100 && zoomScale === 100}
+                  onClick={() => {
+                    zoomDraggingRef.current = false;
+                    setZoomDraft(100);
+                    zoomDraftRef.current = 100;
+                    onChange({ zoomScale: 100 });
+                  }}
+                >
+                  <Icon name="refresh" size={14} />
+                </button>
+                <span className="settings-zoom-value">{zoomDraft}%</span>
+                <input
+                  type="range"
+                  className="settings-zoom-slider"
+                  min={50}
+                  max={150}
+                  step={5}
+                  value={zoomDraft}
+                  onPointerDown={() => {
+                    zoomDraggingRef.current = true;
+                  }}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setZoomDraft(next);
+                    zoomDraftRef.current = next;
+                    if (!zoomDraggingRef.current) {
+                      onChange({ zoomScale: next });
+                    }
+                  }}
+                  onBlur={commitZoom}
+                />
+              </div>
             </Row>
           </Section>
         )}
@@ -452,64 +555,6 @@ export default function SettingsView({
                 ]}
               />
             </Row>
-            <Row title="内容宽度" desc="切换正文与编辑区的排版宽度，宽屏适合长代码与大表格">
-              <Segmented<ContentWidth>
-                value={contentWidth}
-                onChange={(v) => onChange({ contentWidth: v })}
-                options={[
-                  { value: "compact", label: "紧凑" },
-                  { value: "normal", label: "正常" },
-                  { value: "wide", label: "宽屏" },
-                ]}
-              />
-            </Row>
-            <Row title="内容宽度数值" desc="各模式的最大宽度，宽屏留空或填 0 表示铺满">
-              <div className="settings-width-inputs">
-                <label className="settings-width-field">
-                  <span>紧凑</span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    className="settings-input settings-width-input"
-                    value={widthDrafts.compact}
-                    onChange={(e) => handleWidthInput("compact", e.target.value)}
-                    onBlur={() => handleWidthBlur("compact")}
-                  />
-                </label>
-                <label className="settings-width-field">
-                  <span>正常</span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    className="settings-input settings-width-input"
-                    value={widthDrafts.normal}
-                    onChange={(e) => handleWidthInput("normal", e.target.value)}
-                    onBlur={() => handleWidthBlur("normal")}
-                  />
-                </label>
-                <label className="settings-width-field">
-                  <span>宽屏</span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    placeholder="不限"
-                    className="settings-input settings-width-input"
-                    value={widthDrafts.wide}
-                    onChange={(e) => handleWidthInput("wide", e.target.value)}
-                    onBlur={() => handleWidthBlur("wide")}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="settings-width-reset"
-                  disabled={isDefaultWidths}
-                  onClick={resetWidths}
-                  title="恢复默认（680 / 900 / 不限）"
-                >
-                  重置
-                </button>
-              </div>
-            </Row>
             <Row title="界面字体" desc="菜单、侧边栏、标签页与设置界面使用的字体">
               <select
                 className="settings-select"
@@ -517,10 +562,10 @@ export default function SettingsView({
                 onChange={(e) => onChange({ uiFont: e.target.value })}
               >
                 <option value="">默认字体</option>
-                {uiFont && !systemFonts.includes(uiFont) && (
+                {uiFont && !allFonts.includes(uiFont) && (
                   <option value={uiFont}>{uiFont}</option>
                 )}
-                {systemFonts.map((f) => (
+                {allFonts.map((f) => (
                   <option key={f} value={f}>
                     {f}
                   </option>
@@ -534,21 +579,14 @@ export default function SettingsView({
                 onChange={(e) => onChange({ bodyFont: e.target.value, markdownFont: undefined })}
               >
                 <option value="">默认字体</option>
-                <option value="MiSans">MiSans</option>
-                <option value="JetBrainsMapleMono">JetBrainsMapleMono</option>
-                {bodyFont &&
-                  bodyFont !== "MiSans" &&
-                  bodyFont !== "JetBrainsMapleMono" &&
-                  !systemFonts.includes(bodyFont) && (
-                    <option value={bodyFont}>{bodyFont}</option>
-                  )}
-                {systemFonts
-                  .filter((f) => f !== "MiSans" && f !== "JetBrainsMapleMono")
-                  .map((f) => (
-                    <option key={f} value={f}>
-                      {f}
-                    </option>
-                  ))}
+                {bodyFont && !allFonts.includes(bodyFont) && (
+                  <option value={bodyFont}>{bodyFont}</option>
+                )}
+                {allFonts.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
               </select>
             </Row>
             <Row title="等宽字体" desc="源码编辑器、代码块与纯文本视图使用的字体">
@@ -558,10 +596,10 @@ export default function SettingsView({
                 onChange={(e) => onChange({ monoFont: e.target.value })}
               >
                 <option value="">默认字体</option>
-                {monoFont && !systemFonts.includes(monoFont) && (
+                {monoFont && !allFonts.includes(monoFont) && (
                   <option value={monoFont}>{monoFont}</option>
                 )}
-                {systemFonts.map((f) => (
+                {allFonts.map((f) => (
                   <option key={f} value={f}>
                     {f}
                   </option>
@@ -626,47 +664,127 @@ export default function SettingsView({
 
         {section === "editor" && (
           <Section title="编辑器">
-            <Row title="默认打开模式" desc="打开已有文档时的默认视图，新建文档始终进入编辑">
-              <Segmented<OpenMode>
-                value={defaultOpenMode}
-                onChange={(v) => onChange({ defaultOpenMode: v })}
-                options={[
-                  { value: "read", label: "预览" },
-                  { value: "edit", label: "编辑" },
-                ]}
-              />
-            </Row>
-            <Row title="显示行号" desc="编辑源码时在左侧显示行号">
-              <Toggle checked={lineNumbers} onChange={(v) => onChange({ lineNumbers: v })} />
-            </Row>
-            <Row title="显示折叠" desc="阅读 Markdown 时支持标题与缩进折叠">
-              <Toggle checked={foldable} onChange={(v) => onChange({ foldable: v })} />
-            </Row>
-            <Row title="缩进参考线" desc="在缩进的行之间显示参考线">
-              <Toggle checked={indentGuides} onChange={(v) => onChange({ indentGuides: v })} />
-            </Row>
-            <Row title="Tab 宽度" desc="按下 Tab 键时缩进的空格数">
-              <Segmented<TabSize>
-                value={tabSizeValue}
-                onChange={(v) => onChange({ tabSize: Number(v) })}
-                options={[
-                  { value: "2", label: "2" },
-                  { value: "4", label: "4" },
-                ]}
-              />
-            </Row>
-            <Row
-              title="使用制表符"
-              desc="开启后，Tab 键将使用制表符来完成缩进。关闭后 Tab 键将使用空格完成缩进。"
-            >
-              <Toggle checked={indentWithTabs} onChange={(v) => onChange({ indentWithTabs: v })} />
-            </Row>
-            <Row title="正文自动换行" desc="编辑 Markdown 时超出宽度自动折行，关闭则横向滚动">
-              <Toggle checked={editorWrap} onChange={(v) => onChange({ editorWrap: v })} />
-            </Row>
-            <Row title="代码自动换行" desc="代码与纯文本文件超出宽度时自动折行，关闭则横向滚动">
-              <Toggle checked={codeWrap} onChange={(v) => onChange({ codeWrap: v })} />
-            </Row>
+            <Group title="默认行为">
+              <Row title="默认打开模式" desc="打开已有文档时的默认视图，新建文档始终进入编辑">
+                <Segmented<OpenMode>
+                  value={defaultOpenMode}
+                  onChange={(v) => onChange({ defaultOpenMode: v })}
+                  options={[
+                    { value: "read", label: "预览" },
+                    { value: "edit", label: "编辑" },
+                  ]}
+                />
+              </Row>
+            </Group>
+            <Group title="版面与显示">
+              <Row title="内容宽度" desc="切换正文与编辑区的排版宽度，宽屏适合长代码与大表格">
+                <Segmented<ContentWidth>
+                  value={contentWidth}
+                  onChange={(v) => onChange({ contentWidth: v })}
+                  options={[
+                    { value: "compact", label: "紧凑" },
+                    { value: "normal", label: "正常" },
+                    { value: "wide", label: "宽屏" },
+                  ]}
+                />
+              </Row>
+              <Row title="内容宽度数值" desc="各模式的最大宽度">
+                <div className="settings-width-inputs">
+                  <label className="settings-width-field">
+                    <span>紧凑</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      className="settings-input settings-width-input"
+                      value={widthDrafts.compact}
+                      onChange={(e) => handleWidthInput("compact", e.target.value)}
+                      onBlur={() => handleWidthBlur("compact")}
+                    />
+                  </label>
+                  <label className="settings-width-field">
+                    <span>正常</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      className="settings-input settings-width-input"
+                      value={widthDrafts.normal}
+                      onChange={(e) => handleWidthInput("normal", e.target.value)}
+                      onBlur={() => handleWidthBlur("normal")}
+                    />
+                  </label>
+                  <label className="settings-width-field">
+                    <span>宽屏</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="不限"
+                      className="settings-input settings-width-input"
+                      value={widthDrafts.wide}
+                      onChange={(e) => handleWidthInput("wide", e.target.value)}
+                      onBlur={() => handleWidthBlur("wide")}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="settings-width-reset"
+                    disabled={isDefaultWidths}
+                    onClick={resetWidths}
+                    title="恢复默认（680 / 900 / 不限）"
+                  >
+                    重置
+                  </button>
+                </div>
+              </Row>
+              <Row title="显示行号" desc="编辑源码时在左侧显示行号">
+                <Toggle checked={lineNumbers} onChange={(v) => onChange({ lineNumbers: v })} />
+              </Row>
+              <Row title="正文自动换行" desc="编辑 Markdown 时超出宽度自动折行，关闭则横向滚动">
+                <Toggle checked={editorWrap} onChange={(v) => onChange({ editorWrap: v })} />
+              </Row>
+              <Row title="代码自动换行" desc="代码与纯文本文件超出宽度时自动折行，关闭则横向滚动">
+                <Toggle checked={codeWrap} onChange={(v) => onChange({ codeWrap: v })} />
+              </Row>
+            </Group>
+            <Group title="折叠">
+              <Row title="折叠标题" desc="阅读 Markdown 时支持折叠标题下的内容">
+                <Toggle checked={foldHeading} onChange={(v) => onChange({ foldHeading: v })} />
+              </Row>
+              <Row title="折叠缩进" desc="阅读 Markdown 时支持折叠嵌套列表与缩进块">
+                <Toggle checked={foldIndent} onChange={(v) => onChange({ foldIndent: v })} />
+              </Row>
+            </Group>
+            <Group title="缩进与制表符">
+              <Row title="缩进参考线" desc="在缩进的行之间显示参考线">
+                <Toggle checked={indentGuides} onChange={(v) => onChange({ indentGuides: v })} />
+              </Row>
+              <Row title="缩进宽度" desc="按下 Tab 键时缩进的空格数">
+                <Segmented<TabSize>
+                  value={tabSizeValue}
+                  onChange={(v) => onChange({ tabSize: Number(v) })}
+                  options={[
+                    { value: "2", label: "2" },
+                    { value: "4", label: "4" },
+                  ]}
+                />
+              </Row>
+              <Row
+                title="使用制表符"
+                desc="开启后，Tab 键将使用制表符来完成缩进。关闭后 Tab 键将使用空格完成缩进。"
+              >
+                <Toggle checked={indentWithTabs} onChange={(v) => onChange({ indentWithTabs: v })} />
+              </Row>
+            </Group>
+            <Group title="智能编辑">
+              <Row title="自动补全英文标点符号" desc="自动补全英文括号和引号。">
+                <Toggle checked={autoCloseBrackets} onChange={(v) => onChange({ autoCloseBrackets: v })} />
+              </Row>
+              <Row title="自动补全 Markdown 语法" desc="自动补全表示粗体和斜体的标记。">
+                <Toggle checked={autoCloseMarkdown} onChange={(v) => onChange({ autoCloseMarkdown: v })} />
+              </Row>
+              <Row title="智能列表" desc="开启后将根据换行和缩进情况自动调整列表符号。">
+                <Toggle checked={smartLists} onChange={(v) => onChange({ smartLists: v })} />
+              </Row>
+            </Group>
           </Section>
         )}
 
@@ -687,9 +805,9 @@ export default function SettingsView({
                 value={startupFolder}
                 onChange={(v) => onChange({ startupFolder: v })}
                 options={[
-                  { value: "last", label: "上次的" },
+                  { value: "last", label: "上次" },
                   { value: "fixed", label: "固定" },
-                  { value: "none", label: "不打开" },
+                  { value: "none", label: "关闭" },
                 ]}
               />
             </Row>
@@ -721,12 +839,15 @@ export default function SettingsView({
                 onChange={(e) => {
                   const val = e.target.value;
                   setIgnoredDraft(val);
-                  const list = val
-                    .split(/\r?\n/)
-                    .map((s) => s.trim())
-                    .filter(Boolean);
-                  onChange({ ignoredFiles: list });
+                  if (ignoredTimerRef.current !== null) {
+                    window.clearTimeout(ignoredTimerRef.current);
+                  }
+                  ignoredTimerRef.current = window.setTimeout(() => {
+                    ignoredTimerRef.current = null;
+                    onChange({ ignoredFiles: parseIgnoredList(val) });
+                  }, 400);
                 }}
+                onBlur={(e) => commitIgnored(e.target.value)}
               />
             </Row>
             <Row title="文件夹统计数量" desc="侧边栏文件夹右侧显示的文件计数方式">
@@ -966,7 +1087,7 @@ export default function SettingsView({
                 <button className="toolbar-btn" onClick={copyRecentLogs}>
                   复制最近日志
                 </button>
-                <button className="toolbar-btn danger" onClick={clearAllLogs} disabled={logBusy}>
+                <button className="toolbar-btn active" onClick={clearAllLogs} disabled={logBusy}>
                   {logBusy ? "清除中…" : "清除日志"}
                 </button>
               </div>
@@ -1011,6 +1132,14 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="settings-section">
       <h2 className="settings-section-title">{title}</h2>
+      <div className="settings-rows">{children}</div>
+    </div>
+  );
+}
+
+function Group({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <div className="settings-group" role="group" aria-label={title}>
       <div className="settings-rows">{children}</div>
     </div>
   );

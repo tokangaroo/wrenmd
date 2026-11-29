@@ -111,6 +111,8 @@ pub struct Settings {
     #[serde(default)]
     font_size: Option<u32>,
     #[serde(default)]
+    zoom_scale: Option<u32>,
+    #[serde(default)]
     new_file_menu_enabled: Option<bool>,
     #[serde(default)]
     new_file_types: Vec<String>,
@@ -129,6 +131,10 @@ pub struct Settings {
     #[serde(default)]
     foldable: Option<bool>,
     #[serde(default)]
+    fold_heading: Option<bool>,
+    #[serde(default)]
+    fold_indent: Option<bool>,
+    #[serde(default)]
     indent_guides: Option<bool>,
     #[serde(default)]
     tab_size: Option<u32>,
@@ -138,6 +144,12 @@ pub struct Settings {
     editor_wrap: Option<bool>,
     #[serde(default)]
     code_wrap: Option<bool>,
+    #[serde(default)]
+    auto_close_brackets: Option<bool>,
+    #[serde(default)]
+    auto_close_markdown: Option<bool>,
+    #[serde(default)]
+    smart_lists: Option<bool>,
     #[serde(default)]
     restore_session: Option<bool>,
     #[serde(default)]
@@ -314,51 +326,75 @@ fn collect_system_fonts() -> Vec<String> {
             " thin",
             " book",
         ];
-        for key in [
-            r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
-            r"HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
-        ] {
-            if let Ok(out) = std::process::Command::new("reg")
-                .args(["query", key])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-            {
+        // 优先用 PowerShell 直接从注册表读取 Unicode 字体名并输出 UTF-8，避免 reg query 在中文 Windows 下输出 GBK 导致乱码
+        let mut raw_font_names: Vec<String> = Vec::new();
+        let ps_script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; foreach($k in 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts','HKCU:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts'){ if(Test-Path $k){ (Get-Item $k).GetValueNames() } }";
+        if let Ok(out) = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", ps_script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines() {
                     let trimmed = line.trim();
-                    let Some((raw_name, _)) = trimmed.split_once("REG_") else {
-                        continue;
-                    };
-                    let mut clean = raw_name.trim().to_string();
-                    for tag in [" (TrueType)", " (OpenType)", " (All res)", " (VGA res)", " (8514 res)"] {
-                        if let Some(stripped) = clean.strip_suffix(tag) {
-                            clean = stripped.trim().to_string();
+                    if !trimmed.is_empty() {
+                        raw_font_names.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+        if raw_font_names.is_empty() {
+            for key in [
+                r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
+                r"HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
+            ] {
+                if let Ok(out) = std::process::Command::new("reg")
+                    .args(["query", key])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    for line in text.lines() {
+                        let trimmed = line.trim();
+                        if let Some((raw_name, _)) = trimmed.split_once("REG_") {
+                            raw_font_names.push(raw_name.trim().to_string());
                         }
                     }
-                    for part in clean.split(" & ") {
-                        let mut family = part.trim().to_string();
-                        loop {
-                            let lower = family.to_lowercase();
-                            let mut stripped_any = false;
-                            for sfx in suffixes {
-                                if lower.ends_with(sfx) {
-                                    let cut = family.len() - sfx.len();
-                                    let candidate = family[..cut].trim();
-                                    if !candidate.is_empty() {
-                                        family = candidate.to_string();
-                                        stripped_any = true;
-                                        break;
-                                    }
+                }
+            }
+        }
+        for raw_name in raw_font_names {
+            let mut clean = raw_name;
+            for tag in [" (TrueType)", " (OpenType)", " (All res)", " (VGA res)", " (8514 res)"] {
+                if let Some(stripped) = clean.strip_suffix(tag) {
+                    clean = stripped.trim().to_string();
+                }
+            }
+            for part in clean.split(" & ") {
+                let mut family = part.trim().to_string();
+                loop {
+                    let lower = family.to_lowercase();
+                    let mut stripped_any = false;
+                    for sfx in suffixes {
+                        if lower.ends_with(sfx) {
+                            let cut = family.len().saturating_sub(sfx.len());
+                            if family.is_char_boundary(cut) {
+                                let candidate = family[..cut].trim();
+                                if !candidate.is_empty() {
+                                    family = candidate.to_string();
+                                    stripped_any = true;
+                                    break;
                                 }
                             }
-                            if !stripped_any {
-                                break;
-                            }
-                        }
-                        if !family.is_empty() && !family.starts_with('@') {
-                            fonts.entry(family.to_lowercase()).or_insert(family);
                         }
                     }
+                    if !stripped_any {
+                        break;
+                    }
+                }
+                if !family.is_empty() && !family.starts_with('@') {
+                    fonts.entry(family.to_lowercase()).or_insert(family);
                 }
             }
         }
@@ -438,11 +474,31 @@ fn should_ignore(name: &str, is_dir: bool) -> bool {
     matches!(name, "node_modules" | "target" | "dist" | "build" | ".git")
 }
 
+fn strip_fenced_code(content: &str) -> String {
+    let mut out = String::with_capacity(content.len());
+    let bytes = content.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"```") {
+            if let Some(end_rel) = content[i + 3..].find("```") {
+                out.push(' ');
+                i = i + 3 + end_rel + 3;
+                continue;
+            }
+        }
+        let ch = content[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 fn count_words_str(content: &str) -> usize {
+    let stripped = strip_fenced_code(content);
     let mut cjk = 0usize;
     let mut words = 0usize;
     let mut in_word = false;
-    for ch in content.chars() {
+    for ch in stripped.chars() {
         if ('\u{4e00}'..='\u{9fff}').contains(&ch) {
             cjk += 1;
         }
@@ -469,20 +525,40 @@ fn count_words_str(content: &str) -> usize {
     cjk + words
 }
 
-fn file_word_count(path: &Path) -> Option<usize> {
+fn is_word_count_candidate(path: &Path) -> bool {
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        file_name.as_str(),
+        "package-lock.json" | "pnpm-lock.yaml" | "cargo.lock" | "yarn.lock"
+    ) {
+        return false;
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if matches!(
+    matches!(
         ext.as_str(),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "pdf" | "zip" | "tar" | "gz" | "7z" | "exe" | "dll"
-    ) {
+        "md" | "markdown" | "mdown" | "mkd" | "mdx" | "txt" | "text" | "rst" | "org" | "adoc"
+            | "tex" | "json" | "jsonc" | "yaml" | "yml" | "toml" | "xml" | "html" | "htm"
+            | "css" | "scss" | "less" | "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "vue"
+            | "svelte" | "py" | "rs" | "go" | "java" | "kt" | "c" | "h" | "cpp" | "hpp"
+            | "cc" | "cs" | "swift" | "rb" | "php" | "sh" | "bash" | "zsh" | "ps1" | "bat"
+            | "sql" | "csv" | "tsv" | "ini" | "conf" | "cfg" | "env" | "log"
+    )
+}
+
+fn file_word_count(path: &Path) -> Option<usize> {
+    if !is_word_count_candidate(path) {
         return None;
     }
     let meta = fs::metadata(path).ok()?;
-    if meta.len() > 2 * 1024 * 1024 {
+    if meta.len() > 1024 * 1024 {
         return None;
     }
     let bytes = fs::read(path).ok()?;
@@ -544,8 +620,13 @@ fn do_open_directory(path: &str) -> Result<FileEntry, String> {
 }
 
 #[tauri::command]
-fn open_directory(path: String) -> Result<FileEntry, String> {
-    logged_result!("dir.open", Some(path.as_str()), serde_json::json!({}), do_open_directory(&path))
+async fn open_directory(path: String) -> Result<FileEntry, String> {
+    let target = path.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || do_open_directory(&target))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r);
+    logged_result!("dir.open", Some(path.as_str()), serde_json::json!({}), res)
 }
 
 fn read_text_file_impl(path: &Path) -> Result<String, String> {

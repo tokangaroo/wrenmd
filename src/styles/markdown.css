@@ -152,9 +152,14 @@
   margin-left: -1.4em;
 }
 
+.markdown-body li .task-list-item {
+  margin-left: -0.5em;
+}
+
 .markdown-body .task-list-item .task-checkbox {
   appearance: none;
   -webkit-appearance: none;
+  position: relative;
   width: 15px;
   height: 15px;
   border: 1.5px solid var(--md-fg-faint);
@@ -163,7 +168,7 @@
   vertical-align: -2px;
   cursor: pointer;
   background: var(--md-bg);
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .markdown-body .task-list-item .task-checkbox:checked {
@@ -173,13 +178,14 @@
 
 .markdown-body .task-list-item .task-checkbox:checked::after {
   content: "";
-  display: block;
+  position: absolute;
+  top: 50%;
+  left: 50%;
   width: 4px;
-  height: 7px;
+  height: 7.5px;
   border: solid #fff;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg) translate(-1px, 1px);
-  margin: 1px auto;
+  border-width: 0 1.8px 1.8px 0;
+  transform: translate(-50%, -58%) rotate(45deg);
 }
 
 /* 行内代码 */
@@ -318,21 +324,69 @@
 }
 
 .markdown-body figure {
-  margin: 1.4em 0;
-  text-align: center;
-}
-
-.markdown-body figure img {
-  margin: 0 auto;
-  border: none;
+  position: relative;
+  display: table;
+  max-width: 100%;
+  margin: 1.2em auto;
+  border-radius: 8px;
+  overflow: hidden;
   box-shadow: var(--md-block-shadow);
 }
 
+/* 宽屏模式下图片左对齐；紧凑与正常模式保持居中 */
+.content.wide .markdown-body img {
+  margin: 0.4em 0;
+}
+
+.content.wide .markdown-body img + em {
+  text-align: left;
+}
+
+.content.wide .markdown-body figure {
+  margin: 1.2em 0;
+}
+
+.markdown-body figure img,
+.content.wide .markdown-body figure img {
+  display: block;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 .markdown-body figcaption {
-  font-size: 0.85em;
-  color: var(--md-fg-faint);
-  margin-top: 0.6em;
-  line-height: 1.5;
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  max-width: calc(100% - 20px);
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(6px);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.markdown-body figure:hover figcaption {
+  opacity: 1;
+}
+
+.markdown-body figure:has(.img-error) {
+  display: block;
+  box-shadow: none;
+}
+
+.markdown-body figure:has(.img-error) figcaption {
+  display: none;
 }
 
 .markdown-body .img-error {
@@ -389,15 +443,59 @@
   display: flex;
   justify-content: center;
   overflow-x: auto;
-  padding: 0.8em;
-  border: 1px solid var(--md-border);
-  border-radius: 8px;
-  background: var(--md-bg);
+  padding: 0.6em 0;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  letter-spacing: 0;
+  line-height: 1.4;
 }
 
 .markdown-body .mermaid-block svg {
   max-width: 100%;
   height: auto;
+}
+
+.markdown-body .mermaid-block .node rect {
+  rx: 6px;
+  ry: 6px;
+}
+
+.markdown-body .mermaid-block .edge-label rect {
+  rx: 4px;
+  ry: 4px;
+}
+
+.markdown-body .mermaid-block foreignObject {
+  overflow: visible;
+}
+
+.markdown-body .mermaid-block p {
+  margin: 0;
+}
+
+.markdown-body .mermaid-block .edgeLabel .labelBkg,
+.markdown-body .mermaid-block .edgeLabel p {
+  padding: 0;
+  border-radius: 4px;
+  background-color: var(--ui-bg, var(--md-bg)) !important;
+}
+
+.markdown-body .mermaid-block .edgeLabel .labelBkg {
+  box-shadow: 0 0 0 5px var(--ui-bg, var(--md-bg));
+}
+
+.markdown-body .mermaid-block .edgeLabel rect {
+  fill: var(--ui-bg, var(--md-bg)) !important;
+  opacity: 1 !important;
+}
+
+.content.wide .markdown-body .mermaid-block {
+  justify-content: flex-start;
+}
+
+.content.wide .markdown-body .mermaid-block svg {
+  margin-left: 0;
+  margin-right: 0;
 }
 
 .markdown-body .mermaid-error {
@@ -434,6 +532,8 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   opacity: 0;
   transition: opacity 0.12s ease, transform 0.12s ease, color 0.12s ease, background 0.12s ease;
 }
@@ -443,24 +543,12 @@
 }
 
 .markdown-body .md-fold-indent-btn {
-  left: calc(-2em - 22px);
+  left: calc(-2em * var(--fold-depth, 1) - 22px);
   top: calc(0.8em - 9px);
 }
 
-.markdown-body li li > .md-fold-indent-btn {
-  left: calc(-4em - 22px);
-}
-
-.markdown-body li li li > .md-fold-indent-btn {
-  left: calc(-6em - 22px);
-}
-
 .markdown-body .task-list-item > .md-fold-indent-btn {
-  left: calc(-0.6em - 22px);
-}
-
-.markdown-body li .task-list-item > .md-fold-indent-btn {
-  left: calc(-2.6em - 22px);
+  left: calc(-2em * var(--fold-depth, 1) + 1.4em - 22px);
 }
 
 .markdown-body .md-foldable-heading:hover > .md-fold-btn,
@@ -486,7 +574,8 @@
 .markdown-body .md-foldable-li.md-folded > ul,
 .markdown-body .md-foldable-li.md-folded > ol,
 .markdown-body .md-foldable-li.md-folded > blockquote,
-.markdown-body .md-foldable-li.md-folded > pre {
+.markdown-body .md-foldable-li.md-folded > pre,
+.markdown-body .md-foldable-li.md-folded > .mermaid-block {
   display: none;
 }
 
@@ -662,6 +751,8 @@
   border: none;
   border-radius: 5px;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   opacity: 0;
   transition: opacity 0.15s ease, background 0.12s ease, color 0.12s ease;
   user-select: none;

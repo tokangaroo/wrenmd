@@ -9,6 +9,7 @@ import {
   replaceAll,
 } from "@codemirror/search";
 import Icon from "./Icon";
+import { revealFoldedElement } from "../lib/markdown";
 
 interface Props {
   /** CodeMirror 视图（编辑模式及只读代码预览模式） */
@@ -167,12 +168,15 @@ export default function SearchPanel({
     if (marks.length) marks[0].classList.add("search-hit-current");
   };
 
-  /** 预览模式跳到第 idx 个命中（循环） */
+  /** 预览模式跳到第 idx 个命中（循环；若命中在折叠区域内先自动展开） */
   const paintRead = (idx: number) => {
     const marks = marksRef.current;
     if (!marks.length) return;
     const safe = ((idx % marks.length) + marks.length) % marks.length;
     marks.forEach((m, i) => m.classList.toggle("search-hit-current", i === safe));
+    if (previewRef.current) {
+      revealFoldedElement(previewRef.current, marks[safe]);
+    }
     marks[safe].scrollIntoView({ block: "center" });
     curIdxRef.current = safe;
     setCount((c) => ({ ...c, current: safe + 1 }));

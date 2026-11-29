@@ -96,8 +96,12 @@ export interface Settings {
   plainTextWrap?: boolean;
   /** 编辑器是否显示行号 */
   lineNumbers?: boolean;
-  /** 阅读视图是否显示标题与缩进折叠 */
+  /** 阅读视图是否显示标题与缩进折叠（旧配置兼容） */
   foldable?: boolean;
+  /** 阅读视图是否支持折叠标题 */
+  foldHeading?: boolean;
+  /** 阅读视图是否支持折叠缩进 */
+  foldIndent?: boolean;
   /** Markdown 阅读与编辑视图是否显示缩进参考线 */
   indentGuides?: boolean;
   /** 编辑器 Tab 缩进宽度（空格数） */
@@ -108,6 +112,12 @@ export interface Settings {
   editorWrap?: boolean;
   /** 代码与纯文本自动换行（默认关闭，横向滚动） */
   codeWrap?: boolean;
+  /** 自动补全英文括号和引号（默认开启） */
+  autoCloseBrackets?: boolean;
+  /** 自动补全 Markdown 粗体/斜体等语法标记（默认开启） */
+  autoCloseMarkdown?: boolean;
+  /** 智能列表：根据换行和缩进自动调整列表符号（默认开启） */
+  smartLists?: boolean;
   /** 内容区宽度模式：compact 紧凑、normal 正常、wide 宽屏 */
   contentWidth?: "compact" | "normal" | "wide";
   /** 各内容宽度模式的最大宽度（px；wide 为 null/0 时铺满） */
@@ -122,6 +132,8 @@ export interface Settings {
   monoFont?: string;
   /** 正文与编辑区字体大小（px，默认 14） */
   fontSize?: number;
+  /** 应用程序整体缩放比例（百分比，50-150，默认 100） */
+  zoomScale?: number;
   /** 新建文件默认类型 */
   newFileType?: "md" | "txt";
   /** Finder 右键「新建文件」总开关（阶段 C 接通） */

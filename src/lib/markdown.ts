@@ -1,6 +1,7 @@
 import MarkdownIt from "markdown-it";
 import footnote from "markdown-it-footnote";
 import hljs from "highlight.js/lib/common";
+import { renderMermaidSVG, type RenderOptions as BeautifulMermaidOptions } from "beautiful-mermaid";
 
 import { convertFileSrc } from "@tauri-apps/api/core";
 
@@ -12,6 +13,69 @@ export interface TaskLine {
   /** 0-based 行号，对应源文件内容 */
   line: number;
   checked: boolean;
+}
+
+export interface OutlineItem {
+  level: number;
+  text: string;
+  /** 1-based 行号 */
+  line: number;
+}
+
+/** 严格按 CommonMark 围栏规则提取 Markdown 标题大纲（App 与 Sidebar 共用） */
+export function extractMarkdownOutline(content: string): OutlineItem[] {
+  const items: OutlineItem[] = [];
+  const lines = content.split(/\r?\n/);
+  let fence: { char: string; len: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trimStart();
+    if (fence) {
+      let run = 0;
+      while (run < trimmed.length && trimmed[run] === fence.char) run++;
+      if (run >= fence.len && trimmed.slice(run).trim() === "") {
+        fence = null;
+      }
+      continue;
+    }
+    const openMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+    if (openMatch) {
+      const char = openMatch[1][0];
+      // CommonMark：反引号围栏的 info string 不能包含反引号
+      if (char === "~" || !openMatch[2].includes("`")) {
+        fence = { char, len: openMatch[1].length };
+        continue;
+      }
+    }
+    const h = /^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(trimmed);
+    if (h) {
+      const text = h[2]
+        .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .trim();
+      if (text) {
+        items.push({ level: h[1].length, text, line: i + 1 });
+      }
+    }
+  }
+  return items;
+}
+
+/** O(log N) 二分查找：返回不晚于 targetLine（1-based）的最近标题行号 */
+export function findHeadingAtOrBefore(items: OutlineItem[], targetLine: number): number | null {
+  if (items.length === 0) return null;
+  let lo = 0;
+  let hi = items.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (items[mid].line <= targetLine) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans >= 0 ? items[ans].line : null;
 }
 
 const md = new MarkdownIt({
@@ -30,15 +94,30 @@ const md = new MarkdownIt({
   },
 }).use(footnote);
 
-// 块级元素带源码行号（data-line）：预览模式右键「复制所在行地址」
-// 由点击位置向上反查源码行用。map 为 [起始行, 结束行)（0-based）。
+// 块级元素带源码行号（data-line / data-line-end）：
+// 用于预览模式右键「复制所在行地址」及预览↔编辑双向位置同步。map 为 [起始行, 结束行)（0-based）。
 md.core.ruler.push("source_line", (state) => {
   for (const t of state.tokens) {
-    if (t.map && t.nesting === 1) {
-      t.attrSet("data-line", String(t.map[0] + 1));
+    if (t.map && (t.nesting === 1 || t.type === "hr")) {
+      const start = t.map[0] + 1;
+      const end = Math.max(start, t.map[1]);
+      t.attrSet("data-line", String(start));
+      t.attrSet("data-line-end", String(end));
     }
   }
 });
+
+const defaultCodeBlock = md.renderer.rules.code_block;
+md.renderer.rules.code_block = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  const rendered = defaultCodeBlock
+    ? defaultCodeBlock(tokens, idx, options, env, self)
+    : `<pre><code>${md.utils.escapeHtml(token.content)}</code></pre>\n`;
+  if (!token.map) return rendered;
+  const start = token.map[0] + 1;
+  const end = Math.max(start, token.map[1]);
+  return rendered.replace("<pre", `<pre data-line="${start}" data-line-end="${end}"`);
+};
 
 const TASK_RE = /^(\s*(?:[-*+]|\d+[.)])\s+)\[([ xX])\]\s+/;
 
@@ -58,8 +137,10 @@ md.renderer.rules.fence = (tokens, idx, options, env, self) => {
   const token = tokens[idx];
   const info = token.info ? token.info.trim() : "";
   const lang = info.split(/\s+/)[0].toLowerCase();
-  // fence 走自定义 renderer，token 自身 attrs 不会被默认实现输出，这里手动补 data-line
-  const line = token.map ? ` data-line="${token.map[0] + 1}"` : "";
+  // fence 走自定义 renderer，token 自身 attrs 不会被默认实现输出，这里手动补 data-line / data-line-end
+  const line = token.map
+    ? ` data-line="${token.map[0] + 1}" data-line-end="${Math.max(token.map[0] + 1, token.map[1])}"`
+    : "";
   if (lang === "mermaid") {
     const encoded = encodeURIComponent(token.content);
     return `<div class="mermaid-block"${line} data-code="${encoded}"></div>`;
@@ -132,16 +213,22 @@ export interface EnhanceOptions {
   onTaskToggle?: (line: number, checked: boolean) => void;
   onToast?: (msg: string) => void;
   foldable?: boolean;
+  foldHeading?: boolean;
+  foldIndent?: boolean;
 }
 
 // 渲染后处理：任务列表 checkbox + 折叠标题/缩进 + mermaid + 图片兜底
 export async function enhanceRendered(root: HTMLElement, theme: "light" | "dark", opts?: EnhanceOptions) {
   enhanceTaskLists(root, opts);
-  if (opts?.foldable ?? true) {
+  if (opts?.foldHeading ?? opts?.foldable ?? true) {
     enhanceHeadingFold(root);
+  } else {
+    cleanupHeadingFold(root);
+  }
+  if (opts?.foldIndent ?? opts?.foldable ?? true) {
     enhanceIndentFold(root);
   } else {
-    cleanupFold(root);
+    cleanupIndentFold(root);
   }
   enhanceImages(root);
   enhanceCodeBlocks(root, opts);
@@ -157,6 +244,10 @@ function createFoldButton(label: string, extraClass?: string): HTMLButtonElement
   btn.className = extraClass ? `md-fold-btn ${extraClass}` : "md-fold-btn";
   btn.setAttribute("aria-label", label);
   btn.innerHTML = FOLD_CHEVRON_SVG;
+  // 阻止按下/快速连击折叠按钮时触发相邻正文文本选中
+  btn.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+  });
   return btn;
 }
 
@@ -207,18 +298,65 @@ function enhanceHeadingFold(root: HTMLElement) {
   }
 }
 
-/** 缩进折叠：含子列表或嵌套块（ul/ol/blockquote/pre）的列表项可折叠 */
+/** 若目标元素位于被折叠的标题或列表项内，自动展开所有遮挡它的折叠祖先 */
+export function revealFoldedElement(root: HTMLElement, target: Element): void {
+  if (!root.contains(target)) return;
+  let cur: Element | null = target;
+  let topChild: Element = target;
+  while (cur && cur !== root) {
+    if (cur.classList.contains("md-foldable-li") && cur.classList.contains("md-folded")) {
+      cur.classList.remove("md-folded");
+    }
+    topChild = cur;
+    cur = cur.parentElement;
+  }
+  if (!topChild.classList.contains("md-fold-hidden")) return;
+  // 按标题栈回溯，只展开真正遮挡 topChild 的祖先折叠标题
+  const foldedStack: { el: Element; level: number }[] = [];
+  for (const child of Array.from(root.children)) {
+    const level = headingLevel(child);
+    if (level > 0) {
+      while (foldedStack.length > 0 && foldedStack[foldedStack.length - 1].level >= level) {
+        foldedStack.pop();
+      }
+    }
+    if (child === topChild) {
+      for (const item of foldedStack) {
+        item.el.classList.remove("md-folded");
+      }
+      syncHeadingFoldVisibility(root);
+      return;
+    }
+    if (level > 0 && child.classList.contains("md-folded")) {
+      foldedStack.push({ el: child, level });
+    }
+  }
+}
+
+/** 缩进折叠：含子列表或嵌套块（ul/ol/blockquote/pre/mermaid）的列表项可折叠 */
 function enhanceIndentFold(root: HTMLElement) {
   root.querySelectorAll("li").forEach((li) => {
     const el = li as HTMLElement;
     if (el.dataset.foldInit) return;
-    const hasNested = Array.from(el.children).some((c) =>
-      c.tagName === "UL" || c.tagName === "OL" || c.tagName === "BLOCKQUOTE" || c.tagName === "PRE"
+    const hasNested = Array.from(el.children).some(
+      (c) =>
+        c.tagName === "UL" ||
+        c.tagName === "OL" ||
+        c.tagName === "BLOCKQUOTE" ||
+        c.tagName === "PRE" ||
+        c.classList.contains("mermaid-block")
     );
     if (!hasNested) return;
     el.dataset.foldInit = "1";
     el.classList.add("md-foldable-li");
+    let depth = 0;
+    let p: HTMLElement | null = el.parentElement;
+    while (p && p !== root) {
+      if (p.tagName === "UL" || p.tagName === "OL") depth++;
+      p = p.parentElement;
+    }
     const btn = createFoldButton("折叠缩进", "md-fold-indent-btn");
+    btn.style.setProperty("--fold-depth", String(Math.max(1, depth)));
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -228,15 +366,24 @@ function enhanceIndentFold(root: HTMLElement) {
   });
 }
 
-/** 关闭折叠时清理已注入的折叠按钮与状态 */
-function cleanupFold(root: HTMLElement) {
-  root.querySelectorAll(".md-fold-btn").forEach((btn) => btn.remove());
-  root.querySelectorAll<HTMLElement>("[data-fold-init]").forEach((el) => {
+/** 关闭标题折叠时清理已注入的标题折叠按钮与状态 */
+function cleanupHeadingFold(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>(".md-foldable-heading").forEach((el) => {
+    el.querySelector(":scope > .md-fold-btn")?.remove();
     delete el.dataset.foldInit;
-    el.classList.remove("md-foldable-heading", "md-foldable-li", "md-folded");
+    el.classList.remove("md-foldable-heading", "md-folded");
   });
   root.querySelectorAll(".md-fold-hidden").forEach((el) => {
     el.classList.remove("md-fold-hidden");
+  });
+}
+
+/** 关闭缩进折叠时清理已注入的缩进折叠按钮与状态 */
+function cleanupIndentFold(root: HTMLElement) {
+  root.querySelectorAll(".md-fold-indent-btn").forEach((btn) => btn.remove());
+  root.querySelectorAll<HTMLElement>(".md-foldable-li").forEach((el) => {
+    delete el.dataset.foldInit;
+    el.classList.remove("md-foldable-li", "md-folded");
   });
 }
 
@@ -373,10 +520,247 @@ function enhanceCodeBlocks(root: HTMLElement, opts?: EnhanceOptions) {
 
 let mermaidPromise: Promise<typeof import("mermaid")> | null = null;
 const mermaidCache = new Map<string, string>();
-let mermaidTheme: "light" | "dark" | null = null;
+let mermaidConfigKey: string | null = null;
+
+type MermaidFlowCurve = "bumpX" | "bumpY" | "basis";
 
 /** 缓存占位前缀：存缓存时把随机 id 前缀归一，插入 DOM 时再换回唯一前缀，避免重复 id */
 const MERMAID_CACHE_PREFIX = "mermaid-cache";
+
+/** 按图方向选择默认曲线：横向图用 bumpX（水平进出），纵向图用 bumpY（垂直进出），尊重用户显式配置 */
+function detectMermaidCurve(code: string): MermaidFlowCurve {
+  if (/["']?curve["']?\s*:/.test(code)) {
+    return "basis";
+  }
+  const stripped = code
+    .replace(/^\uFEFF?---\s*\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)/, "")
+    .replace(/%%.*$/gm, "")
+    .trim();
+
+  const flowMatch = /^(?:flowchart|graph)(?:-[a-z0-9]+)?(?:\s+(LR|RL|TD|TB|BT))?\b/i.exec(stripped);
+  if (flowMatch) {
+    const dir = (flowMatch[1] || "TB").toUpperCase();
+    return dir === "LR" || dir === "RL" ? "bumpX" : "bumpY";
+  }
+
+  if (/^stateDiagram(?:-v2)?\b/i.test(stripped)) {
+    const dirMatch = /^\s*direction\s+(LR|RL|TD|TB|BT)\b/im.exec(stripped);
+    const dir = (dirMatch?.[1] || "TB").toUpperCase();
+    return dir === "LR" || dir === "RL" ? "bumpX" : "bumpY";
+  }
+
+  return "basis";
+}
+
+interface ParsedCubic {
+  x0: number;
+  y0: number;
+  cx1: number;
+  cy1: number;
+  cx2: number;
+  cy2: number;
+  x1: number;
+  y1: number;
+}
+
+function fmtNum(n: number): string {
+  return String(Math.round(n * 100) / 100);
+}
+
+/** 解析 d3.curveBumpX / curveBumpY 生成的 M + 若干 C 路径 */
+function parseBumpPath(
+  d: string
+): { start: { x: number; y: number }; cubics: ParsedCubic[] } | null {
+  const trimmed = d.trim();
+  const cmdRe = /([MC])\s*([^MC]+)/g;
+  let m: RegExpExecArray | null;
+  let start: { x: number; y: number } | null = null;
+  let curX = 0;
+  let curY = 0;
+  const cubics: ParsedCubic[] = [];
+  let matchedLen = 0;
+
+  while ((m = cmdRe.exec(trimmed))) {
+    matchedLen += m[0].length;
+    const nums = m[2].match(/-?\d*\.?\d+(?:e[+-]?\d+)?/gi)?.map(Number) ?? [];
+    if (m[1] === "M") {
+      if (nums.length !== 2 || start !== null) return null;
+      start = { x: nums[0], y: nums[1] };
+      curX = nums[0];
+      curY = nums[1];
+    } else if (m[1] === "C") {
+      if (!start || nums.length < 6 || nums.length % 6 !== 0) return null;
+      for (let i = 0; i < nums.length; i += 6) {
+        const [cx1, cy1, cx2, cy2, x1, y1] = nums.slice(i, i + 6);
+        cubics.push({ x0: curX, y0: curY, cx1, cy1, cx2, cy2, x1, y1 });
+        curX = x1;
+        curY = y1;
+      }
+    }
+  }
+  if (!start || cubics.length === 0 || matchedLen !== trimmed.length) return null;
+  return { start, cubics };
+}
+
+/**
+ * 在 S 形连线（bumpX / bumpY）进出边标签文字前提前拉直：
+ * 避免弯曲段紧贴文字左侧/上方出现斜线，视觉效果对齐 Obsidian。
+ */
+function refineMermaidEdgeCurves(svgEl: SVGSVGElement, curve: MermaidFlowCurve, diagramId: string) {
+  if (curve !== "bumpX" && curve !== "bumpY") return;
+
+  interface EdgeLabelBox {
+    lx: number;
+    ly: number;
+    lw: number;
+    lh: number;
+  }
+
+  const labelById = new Map<string, EdgeLabelBox>();
+  const allLabels: EdgeLabelBox[] = [];
+  const translateRe = /translate\(\s*(-?\d*\.?\d+(?:e[+-]?\d+)?)(?:[\s,]+(-?\d*\.?\d+(?:e[+-]?\d+)?))?\s*\)/i;
+
+  svgEl.querySelectorAll<SVGGElement>("g.edgeLabel").forEach((g) => {
+    const tr = translateRe.exec(g.getAttribute("transform") || "");
+    if (!tr) return;
+    const lx = Number(tr[1]);
+    const ly = tr[2] !== undefined ? Number(tr[2]) : 0;
+    if (!Number.isFinite(lx) || !Number.isFinite(ly)) return;
+
+    const fo = g.querySelector("foreignObject");
+    const rect = g.querySelector("rect");
+    const lw = Number(fo?.getAttribute("width") ?? rect?.getAttribute("width") ?? 0);
+    const lh = Number(fo?.getAttribute("height") ?? rect?.getAttribute("height") ?? 0);
+    if (lw <= 0 || lh <= 0) return;
+
+    const box: EdgeLabelBox = { lx, ly, lw, lh };
+    allLabels.push(box);
+    const dataId = g.querySelector(".label")?.getAttribute("data-id");
+    if (dataId) labelById.set(dataId, box);
+  });
+
+  if (allLabels.length === 0) return;
+
+  const idPrefix = `${diagramId}-`;
+  const paths = svgEl.querySelectorAll<SVGPathElement>(
+    "g.edgePaths path, path.flowchart-link, path.transition"
+  );
+
+  paths.forEach((path) => {
+    const d = path.getAttribute("d");
+    if (!d) return;
+    const parsed = parseBumpPath(d);
+    if (!parsed) return;
+
+    const rawId = path.getAttribute("id") || "";
+    const strippedId = rawId.startsWith(idPrefix) ? rawId.slice(idPrefix.length) : rawId;
+    let label = labelById.get(rawId) ?? labelById.get(strippedId);
+    if (!label && parsed.cubics.length >= 2) {
+      for (let i = 0; i < parsed.cubics.length - 1; i++) {
+        const pt = parsed.cubics[i];
+        const hit = allLabels.find(
+          (b) => Math.abs(pt.x1 - b.lx) <= 4 && Math.abs(pt.y1 - b.ly) <= 4
+        );
+        if (hit) {
+          label = hit;
+          break;
+        }
+      }
+    }
+    if (!label) return;
+
+    const { lx, ly, lw, lh } = label;
+    const out: string[] = [`M${fmtNum(parsed.start.x)},${fmtNum(parsed.start.y)}`];
+    let changed = false;
+
+    for (const c of parsed.cubics) {
+      const entersLabel = Math.abs(c.x1 - lx) <= 4 && Math.abs(c.y1 - ly) <= 4;
+      const exitsLabel = Math.abs(c.x0 - lx) <= 4 && Math.abs(c.y0 - ly) <= 4;
+
+      if (curve === "bumpX" && Math.abs(c.y1 - c.y0) > 1) {
+        const dir = Math.sign(c.x1 - c.x0);
+        const span = dir * (c.x1 - c.x0);
+        const minCurve = 26;
+        const runwayPad = 14;
+        if (dir !== 0 && span > minCurve + 4) {
+          if (entersLabel) {
+            const idealEntry = c.x1 - dir * (lw / 2 + runwayPad);
+            const limitEntry = c.x0 + dir * minCurve;
+            const xEntry =
+              dir > 0 ? Math.max(limitEntry, idealEntry) : Math.min(limitEntry, idealEntry);
+            if (dir * (c.x1 - xEntry) > 1) {
+              const mx = (c.x0 + xEntry) / 2;
+              out.push(
+                `C${fmtNum(mx)},${fmtNum(c.y0)},${fmtNum(mx)},${fmtNum(c.y1)},${fmtNum(xEntry)},${fmtNum(c.y1)}`,
+                `L${fmtNum(c.x1)},${fmtNum(c.y1)}`
+              );
+              changed = true;
+              continue;
+            }
+          } else if (exitsLabel) {
+            const idealExit = c.x0 + dir * (lw / 2 + runwayPad);
+            const limitExit = c.x1 - dir * minCurve;
+            const xExit =
+              dir > 0 ? Math.min(limitExit, idealExit) : Math.max(limitExit, idealExit);
+            if (dir * (xExit - c.x0) > 1) {
+              const mx = (xExit + c.x1) / 2;
+              out.push(
+                `L${fmtNum(xExit)},${fmtNum(c.y0)}`,
+                `C${fmtNum(mx)},${fmtNum(c.y0)},${fmtNum(mx)},${fmtNum(c.y1)},${fmtNum(c.x1)},${fmtNum(c.y1)}`
+              );
+              changed = true;
+              continue;
+            }
+          }
+        }
+      } else if (curve === "bumpY" && Math.abs(c.x1 - c.x0) > 1) {
+        const dir = Math.sign(c.y1 - c.y0);
+        const span = dir * (c.y1 - c.y0);
+        const minCurve = 18;
+        const runwayPad = 8;
+        if (dir !== 0 && span > minCurve + 4) {
+          if (entersLabel) {
+            const idealEntry = c.y1 - dir * (lh / 2 + runwayPad);
+            const limitEntry = c.y0 + dir * minCurve;
+            const yEntry =
+              dir > 0 ? Math.max(limitEntry, idealEntry) : Math.min(limitEntry, idealEntry);
+            if (dir * (c.y1 - yEntry) > 1) {
+              const my = (c.y0 + yEntry) / 2;
+              out.push(
+                `C${fmtNum(c.x0)},${fmtNum(my)},${fmtNum(c.x1)},${fmtNum(my)},${fmtNum(c.x1)},${fmtNum(yEntry)}`,
+                `L${fmtNum(c.x1)},${fmtNum(c.y1)}`
+              );
+              changed = true;
+              continue;
+            }
+          } else if (exitsLabel) {
+            const idealExit = c.y0 + dir * (lh / 2 + runwayPad);
+            const limitExit = c.y1 - dir * minCurve;
+            const yExit =
+              dir > 0 ? Math.min(limitExit, idealExit) : Math.max(limitExit, idealExit);
+            if (dir * (yExit - c.y0) > 1) {
+              const my = (yExit + c.y1) / 2;
+              out.push(
+                `L${fmtNum(c.x0)},${fmtNum(yExit)}`,
+                `C${fmtNum(c.x0)},${fmtNum(my)},${fmtNum(c.x1)},${fmtNum(my)},${fmtNum(c.x1)},${fmtNum(c.y1)}`
+              );
+              changed = true;
+              continue;
+            }
+          }
+        }
+      }
+
+      out.push(
+        `C${fmtNum(c.cx1)},${fmtNum(c.cy1)},${fmtNum(c.cx2)},${fmtNum(c.cy2)},${fmtNum(c.x1)},${fmtNum(c.y1)}`
+      );
+    }
+
+    if (changed) {
+      path.setAttribute("d", out.join(""));
+    }
+  });
+}
 
 /** mermaid 渲染结果缓存：同一段代码只渲染一次，SVG 内 id 前缀换掉避免冲突 */
 function cachedMermaidSvg(code: string, theme: "light" | "dark"): string | null {
@@ -393,36 +777,181 @@ function storeMermaidSvg(code: string, theme: "light" | "dark", svg: string, idP
   mermaidCache.set(`${theme}\n${code}`, normalized);
 }
 
+function initMermaid(
+  mermaid: typeof import("mermaid"),
+  theme: "light" | "dark",
+  curve: MermaidFlowCurve
+) {
+  const key = `${theme}:${curve}`;
+  if (mermaidConfigKey === key) return;
+  const isDark = theme === "dark";
+  const uiFont =
+    (typeof document !== "undefined" && getComputedStyle(document.body).fontFamily) ||
+    '"MiSans", sans-serif';
+  const uiBg = readUiBg(theme);
+  mermaid.default.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    theme: "base",
+    fontFamily: uiFont,
+    flowchart: {
+      htmlLabels: true,
+      curve,
+      padding: 16,
+      nodeSpacing: 44,
+      rankSpacing: curve === "bumpX" ? 72 : 60,
+    },
+    themeVariables: {
+      darkMode: isDark,
+      fontFamily: uiFont,
+      fontSize: "14px",
+      background: uiBg,
+      primaryColor: isDark ? "#262626" : "#f7f7f5",
+      primaryTextColor: isDark ? "#f4f4f5" : "#18181b",
+      primaryBorderColor: isDark ? "#3f3f46" : "#d4d4d8",
+      secondaryColor: isDark ? "#1c1c1e" : "#f4f4f5",
+      secondaryTextColor: isDark ? "#e4e4e7" : "#27272a",
+      secondaryBorderColor: isDark ? "#3f3f46" : "#d4d4d8",
+      tertiaryColor: isDark ? "#1c1917" : "#ffffff",
+      tertiaryTextColor: isDark ? "#e4e4e7" : "#27272a",
+      tertiaryBorderColor: isDark ? "#3f3f46" : "#e4e4e7",
+      lineColor: isDark ? "#a1a1aa" : "#71717a",
+      textColor: isDark ? "#f4f4f5" : "#18181b",
+      edgeLabelBackground: uiBg,
+      pie1: isDark ? "#f59e0b" : "#d97706",
+      pie2: isDark ? "#60a5fa" : "#2563eb",
+      pie3: isDark ? "#34d399" : "#059669",
+      pie4: isDark ? "#a78bfa" : "#7c3aed",
+      pie5: isDark ? "#f472b6" : "#db2777",
+      pie6: isDark ? "#fb923c" : "#ea580c",
+      pieStrokeColor: uiBg,
+      pieOuterStrokeColor: isDark ? "#3f3f46" : "#d4d4d8",
+      clusterBkg: isDark ? "#1c1917" : "#fafaf9",
+      clusterBorder: isDark ? "#3f3f46" : "#e4e4e7",
+      actorBkg: isDark ? "#262626" : "#f7f7f5",
+      actorBorder: isDark ? "#3f3f46" : "#d4d4d8",
+      actorTextColor: isDark ? "#f4f4f5" : "#18181b",
+      actorLineColor: isDark ? "#52525b" : "#a1a1aa",
+      signalColor: isDark ? "#a1a1aa" : "#52525b",
+      signalTextColor: isDark ? "#f4f4f5" : "#18181b",
+      labelBoxBkgColor: isDark ? "#262626" : "#ffffff",
+      labelBoxBorderColor: isDark ? "#3f3f46" : "#d4d4d8",
+      labelTextColor: isDark ? "#f4f4f5" : "#18181b",
+      loopTextColor: isDark ? "#e4e4e7" : "#3f3f46",
+      noteBkgColor: isDark ? "#292524" : "#fef3c7",
+      noteBorderColor: isDark ? "#f59e0b" : "#d97706",
+      noteTextColor: isDark ? "#f4f4f5" : "#18181b",
+      activationBkgColor: isDark ? "#3f3f46" : "#e4e4e7",
+      activationBorderColor: isDark ? "#71717a" : "#a1a1aa",
+    },
+  });
+  mermaidConfigKey = key;
+}
+
+function readPrimaryUiFont(): string {
+  if (typeof document === "undefined") return "MiSans";
+  const raw = getComputedStyle(document.body).fontFamily || "";
+  const first = raw.split(",")[0]?.trim().replace(/^["']|["']$/g, "");
+  return first || "MiSans";
+}
+
+function readUiBg(theme: "light" | "dark"): string {
+  // 直接按目标 theme 返回与 App.css 一致的底色，避免主题切换时 useLayoutEffect 早于 data-theme 更新读到旧值
+  return theme === "dark" ? "#141413" : "#ffffff";
+}
+
+function beautifulMermaidOptions(theme: "light" | "dark"): BeautifulMermaidOptions {
+  const isDark = theme === "dark";
+  return {
+    bg: readUiBg(theme),
+    fg: isDark ? "#f4f4f5" : "#18181b",
+    surface: isDark ? "#262626" : "#f7f7f5",
+    border: isDark ? "#3f3f46" : "#d4d4d8",
+    line: isDark ? "#a1a1aa" : "#71717a",
+    accent: isDark ? "#d4d4d8" : "#52525b",
+    muted: isDark ? "#d4d4d8" : "#52525b",
+    font: readPrimaryUiFont(),
+    padding: 24,
+    transparent: true,
+  };
+}
+
+/** 清理 beautiful-mermaid 输出：移除 Google Fonts 外链请求并隔离 defs id 防止多图冲突 */
+function sanitizeBeautifulSvg(rawSvg: string): string {
+  let svg = rawSvg.replace(/@import\s+url\([^)]*fonts\.googleapis\.com[^)]*\);\s*/gi, "");
+  const defIds = new Set<string>();
+  const defsMatch = /<defs>([\s\S]*?)<\/defs>/i.exec(svg);
+  if (defsMatch) {
+    for (const m of defsMatch[1].matchAll(/\bid="([^"]+)"/g)) {
+      defIds.add(m[1]);
+    }
+  }
+  for (const defId of defIds) {
+    const scoped = `${MERMAID_CACHE_PREFIX}-${defId}`;
+    svg = svg
+      .replaceAll(`id="${defId}"`, `id="${scoped}"`)
+      .replaceAll(`url(#${defId})`, `url(#${scoped})`)
+      .replaceAll(`href="#${defId}"`, `href="#${scoped}"`);
+  }
+  return svg;
+}
+
+/** 优先使用 beautiful-mermaid 同步渲染（ELK 正交布局）；不支持的图类型或含显式 init 配置时返回 null 交由官方 mermaid 兜底 */
+function tryRenderBeautifulMermaid(code: string, theme: "light" | "dark"): string | null {
+  if (/%%\{\s*init\s*:/.test(code) || /^\uFEFF?---\s*\r?\n[\s\S]*?\bconfig\s*:/.test(code)) {
+    return null;
+  }
+  try {
+    const svg = renderMermaidSVG(code, beautifulMermaidOptions(theme));
+    return sanitizeBeautifulSvg(svg);
+  } catch {
+    return null;
+  }
+}
+
 async function renderMermaid(root: HTMLElement, theme: "light" | "dark") {
   const blocks = Array.from(root.querySelectorAll<HTMLElement>(".mermaid-block"));
   if (blocks.length === 0) return;
-  if (!mermaidPromise) {
-    mermaidPromise = import("mermaid");
-  }
-  const mermaid = await mermaidPromise;
-  if (mermaidTheme !== theme) {
-    mermaid.default.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      theme: theme === "dark" ? "dark" : "default",
-      fontFamily: "inherit",
-    });
-    mermaidTheme = theme;
-  }
+
+  // 第一阶段（同步）：优先命中缓存，其次走 beautiful-mermaid 同步渲染，零闪烁且切换首帧即定高
+  const fallbackBlocks: Array<{ block: HTMLElement; code: string }> = [];
   for (const block of blocks) {
     const code = decodeURIComponent(block.dataset.code || "");
     const cached = cachedMermaidSvg(code, theme);
     if (cached) {
       const uid = Math.random().toString(36).slice(2, 10);
-      block.innerHTML = cached.replace(new RegExp(MERMAID_CACHE_PREFIX, "g"), `mermaid-${uid}`);
+      block.innerHTML = cached.replaceAll(MERMAID_CACHE_PREFIX, `mermaid-${uid}`);
       continue;
     }
+    const normalized = tryRenderBeautifulMermaid(code, theme);
+    if (normalized) {
+      storeMermaidSvg(code, theme, normalized, MERMAID_CACHE_PREFIX);
+      const uid = Math.random().toString(36).slice(2, 10);
+      block.innerHTML = normalized.replaceAll(MERMAID_CACHE_PREFIX, `mermaid-${uid}`);
+    } else {
+      fallbackBlocks.push({ block, code });
+    }
+  }
+  if (fallbackBlocks.length === 0) return;
+
+  // 第二阶段（按需懒加载）：仅对 beautiful-mermaid 不支持的图类型（gantt/mindmap/pie 等）回退官方 mermaid
+  if (!mermaidPromise) {
+    mermaidPromise = import("mermaid");
+  }
+  const mermaid = await mermaidPromise;
+  for (const { block, code } of fallbackBlocks) {
+    const curve = detectMermaidCurve(code);
+    initMermaid(mermaid, theme, curve);
     const uid = Math.random().toString(36).slice(2, 10);
     const id = `mermaid-${uid}`;
     try {
       const { svg } = await mermaid.default.render(id, code);
-      storeMermaidSvg(code, theme, svg, id);
       block.innerHTML = svg;
+      const svgEl = block.querySelector<SVGSVGElement>("svg");
+      if (svgEl) {
+        refineMermaidEdgeCurves(svgEl, curve, id);
+      }
+      storeMermaidSvg(code, theme, block.innerHTML, id);
     } catch (e) {
       block.innerHTML = `<pre class="mermaid-error">图表渲染失败：${md.utils.escapeHtml(String(e))}</pre>`;
     }

@@ -30,7 +30,10 @@ type IconName =
   | "normal"
   | "wide"
   | "collapseAll"
-  | "expandAll";
+  | "expandAll"
+  | "locate"
+  | "arrowUp"
+  | "arrowDown";
 
 const PATHS: Record<IconName, string[]> = {
   folder: [
@@ -80,6 +83,9 @@ const PATHS: Record<IconName, string[]> = {
   wide: ["M2.5 3.5h11v9h-11z", "M3.5 5.5h9v5h-9z"],
   collapseAll: ["M5 3.5 8 6.5 11 3.5", "M5 12.5 8 9.5 11 12.5"],
   expandAll: ["M5 6 8 3 11 6", "M5 10 8 13 11 10"],
+  locate: ["M8 2.5v2M8 11.5v2M2.5 8h2M11.5 8h2", "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
+  arrowUp: ["M8 13V3.5M4 7.5 8 3.5l4 4"],
+  arrowDown: ["M8 3v9.5M4 8.5 8 12.5l4-4"],
 };
 
 interface IconProps {
