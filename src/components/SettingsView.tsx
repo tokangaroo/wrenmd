@@ -141,8 +141,11 @@ export default function SettingsView({
     setFontSizeDraft(String(fontSize));
   }, [fontSize]);
   const lineNumbers = settings.lineNumbers ?? true;
+  const foldable = settings.foldable ?? true;
+  const indentGuides = settings.indentGuides ?? true;
   const tabSize: number = settings.tabSize ?? 4;
   const tabSizeValue: TabSize = tabSize === 2 ? "2" : "4";
+  const indentWithTabs = settings.indentWithTabs ?? false;
   const editorWrap = settings.editorWrap ?? true;
   const codeWrap = settings.codeWrap ?? settings.plainTextWrap ?? false;
   const contentWidth: ContentWidth = settings.contentWidth ?? "normal";
@@ -220,6 +223,16 @@ export default function SettingsView({
   const restoreSession = settings.restoreSession ?? false;
   const startupFolder = settings.startupFolder ?? "none";
   const startupFolderPath = settings.startupFolderPath ?? "";
+  const detectAllFiles = settings.detectAllFiles ?? true;
+  const folderCountMode = settings.folderCountMode ?? "md";
+  const [ignoredDraft, setIgnoredDraft] = useState(() => (settings.ignoredFiles ?? []).join("\n"));
+  useEffect(() => {
+    const joined = (settings.ignoredFiles ?? []).join("\n");
+    setIgnoredDraft((prev) => {
+      const prevNorm = prev.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).join("\n");
+      return prevNorm === joined ? prev : joined;
+    });
+  }, [settings.ignoredFiles]);
   const newFileType: NewType = settings.newFileType ?? "md";
   const menuOn = settings.newFileMenuEnabled ?? false;
   const types: NewType[] = (settings.newFileTypes ?? ["md", "txt"]) as NewType[];
@@ -364,19 +377,23 @@ export default function SettingsView({
   };
 
   return (
-    <div className="settings-view">
-      <div className="settings-body">
+    <div
+      className="settings-view"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="settings-body" role="dialog" aria-modal="true" aria-label="设置">
+        <button
+          type="button"
+          className="settings-close-btn"
+          onClick={onClose}
+          title="关闭 (Esc)"
+          aria-label="关闭设置"
+        >
+          <Icon name="close" size={14} />
+        </button>
         <aside className="settings-side">
-          <button
-            className="settings-back"
-            onClick={onClose}
-            title="返回 (Esc)"
-            aria-label="返回"
-          >
-            <Icon name="arrowLeft" size={15} />
-            <span>返回</span>
-          </button>
-          <div className="settings-side-sep" />
           <nav className="settings-nav">
             {NAV.map((n) => (
               <button
@@ -407,27 +424,6 @@ export default function SettingsView({
                 ]}
               />
             </Row>
-            <Row title="启动文件夹" desc="启动时左侧文件树自动打开的目录">
-              <Segmented<"last" | "fixed" | "none">
-                value={startupFolder}
-                onChange={(v) => onChange({ startupFolder: v })}
-                options={[
-                  { value: "last", label: "上次的" },
-                  { value: "fixed", label: "固定" },
-                  { value: "none", label: "不打开" },
-                ]}
-              />
-            </Row>
-            {startupFolder === "fixed" && (
-              <Row
-                title="固定文件夹"
-                desc={startupFolderPath || "尚未选择文件夹"}
-              >
-                <button className="toolbar-btn" onClick={() => void pickStartupFolder()}>
-                  选择文件夹
-                </button>
-              </Row>
-            )}
             <Row title="显示最近打开" desc="在欢迎页与快捷切换中展示最近打开的文件，关闭后隐藏且不再新增记录">
               <Toggle checked={showRecent} onChange={(v) => onChange({ showRecentFiles: v })} />
             </Row>
@@ -643,6 +639,12 @@ export default function SettingsView({
             <Row title="显示行号" desc="编辑源码时在左侧显示行号">
               <Toggle checked={lineNumbers} onChange={(v) => onChange({ lineNumbers: v })} />
             </Row>
+            <Row title="显示折叠" desc="阅读 Markdown 时支持标题与缩进折叠">
+              <Toggle checked={foldable} onChange={(v) => onChange({ foldable: v })} />
+            </Row>
+            <Row title="缩进参考线" desc="在缩进的行之间显示参考线">
+              <Toggle checked={indentGuides} onChange={(v) => onChange({ indentGuides: v })} />
+            </Row>
             <Row title="Tab 宽度" desc="按下 Tab 键时缩进的空格数">
               <Segmented<TabSize>
                 value={tabSizeValue}
@@ -653,7 +655,13 @@ export default function SettingsView({
                 ]}
               />
             </Row>
-            <Row title="自动换行" desc="编辑 Markdown 时超出宽度自动折行，关闭则横向滚动">
+            <Row
+              title="使用制表符"
+              desc="开启后，Tab 键将使用制表符来完成缩进。关闭后 Tab 键将使用空格完成缩进。"
+            >
+              <Toggle checked={indentWithTabs} onChange={(v) => onChange({ indentWithTabs: v })} />
+            </Row>
+            <Row title="正文自动换行" desc="编辑 Markdown 时超出宽度自动折行，关闭则横向滚动">
               <Toggle checked={editorWrap} onChange={(v) => onChange({ editorWrap: v })} />
             </Row>
             <Row title="代码自动换行" desc="代码与纯文本文件超出宽度时自动折行，关闭则横向滚动">
@@ -671,6 +679,63 @@ export default function SettingsView({
                 options={[
                   { value: "md", label: "Markdown" },
                   { value: "txt", label: "纯文本" },
+                ]}
+              />
+            </Row>
+            <Row title="启动文件夹" desc="启动时左侧文件树自动打开的目录">
+              <Segmented<"last" | "fixed" | "none">
+                value={startupFolder}
+                onChange={(v) => onChange({ startupFolder: v })}
+                options={[
+                  { value: "last", label: "上次的" },
+                  { value: "fixed", label: "固定" },
+                  { value: "none", label: "不打开" },
+                ]}
+              />
+            </Row>
+            {startupFolder === "fixed" && (
+              <Row
+                title="固定文件夹"
+                desc={startupFolderPath || "尚未选择文件夹"}
+              >
+                <button className="toolbar-btn" onClick={() => void pickStartupFolder()}>
+                  选择文件夹
+                </button>
+              </Row>
+            )}
+            <Row
+              title="检测所有类型文件"
+              desc="在文件列表和快速切换中显示所有类型的文件，包括暂不支持预览的类型；关闭时仅显示 Markdown 文件。"
+            >
+              <Toggle checked={detectAllFiles} onChange={(v) => onChange({ detectAllFiles: v })} />
+            </Row>
+            <Row
+              title="忽略文件"
+              desc="每行输入一个路径（如 drafts/、*.tmp）或正则表达式（如 ^_、/\\.bak$/），匹配的项将在侧边栏中隐藏。"
+            >
+              <textarea
+                className="settings-input settings-textarea"
+                rows={3}
+                placeholder={"drafts/\n*.tmp\n^_"}
+                value={ignoredDraft}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setIgnoredDraft(val);
+                  const list = val
+                    .split(/\r?\n/)
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  onChange({ ignoredFiles: list });
+                }}
+              />
+            </Row>
+            <Row title="文件夹统计数量" desc="侧边栏文件夹右侧显示的文件计数方式">
+              <Segmented<"md" | "all">
+                value={folderCountMode}
+                onChange={(v) => onChange({ folderCountMode: v })}
+                options={[
+                  { value: "md", label: "仅 Markdown" },
+                  { value: "all", label: "所有文件" },
                 ]}
               />
             </Row>

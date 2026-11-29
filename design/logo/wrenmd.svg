@@ -1,0 +1,18 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FBBF24"/>
+      <stop offset="0.5" stop-color="#F59E0B"/>
+      <stop offset="1" stop-color="#C2600A"/>
+    </linearGradient>
+  </defs>
+  <rect x="51" y="51" width="410" height="410" rx="92" fill="url(#g)"/>
+  <!-- 整体下移 20，使图形视觉居中 -->
+  <g transform="translate(0 20)">
+    <!-- W，右臂上扬成鹪鹩翘尾 -->
+    <path d="M120 232 C140 268 156 306 188 306 C220 306 238 270 256 248 C274 270 292 306 326 306 C364 306 384 236 398 160"
+          fill="none" stroke="#FFFBF0" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- 眼点 -->
+    <circle cx="140" cy="180" r="17" fill="#FFFBF0"/>
+  </g>
+</svg>

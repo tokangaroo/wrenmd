@@ -28,6 +28,8 @@
   font-family: var(--font-body, var(--font-mono));
   font-size: var(--content-font-size, 14px);
   line-height: 1.6;
+  cursor: text;
+  user-select: text;
   word-wrap: break-word;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -408,6 +410,107 @@
 /* 选中 */
 .markdown-body ::selection {
   background: var(--md-selection);
+}
+
+/* ===== 折叠标题 & 折叠缩进 ===== */
+.markdown-body .md-foldable-heading,
+.markdown-body .md-foldable-li {
+  position: relative;
+}
+
+.markdown-body .md-fold-btn {
+  position: absolute;
+  left: -22px;
+  top: calc(0.7em - 9px);
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  font-size: inherit;
+  color: var(--md-fg-faint);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, transform 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.markdown-body .md-fold-btn svg {
+  transition: transform 0.12s ease;
+}
+
+.markdown-body .md-fold-indent-btn {
+  left: calc(-2em - 22px);
+  top: calc(0.8em - 9px);
+}
+
+.markdown-body li li > .md-fold-indent-btn {
+  left: calc(-4em - 22px);
+}
+
+.markdown-body li li li > .md-fold-indent-btn {
+  left: calc(-6em - 22px);
+}
+
+.markdown-body .task-list-item > .md-fold-indent-btn {
+  left: calc(-0.6em - 22px);
+}
+
+.markdown-body li .task-list-item > .md-fold-indent-btn {
+  left: calc(-2.6em - 22px);
+}
+
+.markdown-body .md-foldable-heading:hover > .md-fold-btn,
+.markdown-body .md-foldable-li:hover > .md-fold-btn,
+.markdown-body .md-fold-btn:focus-visible,
+.markdown-body .md-folded > .md-fold-btn {
+  opacity: 1;
+}
+
+.markdown-body .md-fold-btn:hover {
+  color: var(--md-fg);
+  background: var(--md-hover-bg);
+}
+
+.markdown-body .md-folded > .md-fold-btn svg {
+  transform: rotate(-90deg);
+}
+
+.markdown-body .md-fold-hidden {
+  display: none !important;
+}
+
+.markdown-body .md-foldable-li.md-folded > ul,
+.markdown-body .md-foldable-li.md-folded > ol,
+.markdown-body .md-foldable-li.md-folded > blockquote,
+.markdown-body .md-foldable-li.md-folded > pre {
+  display: none;
+}
+
+/* ===== 缩进参考线 ===== */
+.markdown-body.indent-guides li > ul,
+.markdown-body.indent-guides li > ol {
+  position: relative;
+}
+
+.markdown-body.indent-guides li > ul::before,
+.markdown-body.indent-guides li > ol::before {
+  content: "";
+  position: absolute;
+  left: -0.96em;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--md-border);
+  pointer-events: none;
+}
+
+.markdown-body.indent-guides .task-list-item > ul::before,
+.markdown-body.indent-guides .task-list-item > ol::before {
+  left: 0.45em;
 }
 
 /* ===== 代码高亮（hljs 类，跟随主题变量） ===== */

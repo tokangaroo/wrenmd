@@ -48,7 +48,7 @@ function buildMarkdownCodeDecorations(view: EditorView): DecorationSet {
       from,
       to,
       enter(node) {
-        if (node.name === "FencedCode" || node.name === "CodeBlock") {
+        if (node.name === "FencedCode") {
           const startLine = doc.lineAt(node.from).number;
           const endLine = doc.lineAt(Math.max(node.from, node.to - 1)).number;
           for (let ln = startLine; ln <= endLine; ln++) {
@@ -106,6 +106,100 @@ const markdownCodePlugin = ViewPlugin.fromClass(
   },
   { decorations: (v) => v.decorations }
 );
+
+function measureLeadingCols(text: string, tabSize: number): { cols: number; blank: boolean; hasTab: boolean } {
+  let cols = 0;
+  let hasTab = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === " ") {
+      cols += 1;
+    } else if (ch === "\t") {
+      hasTab = true;
+      cols += tabSize - (cols % tabSize);
+    } else {
+      return { cols, blank: false, hasTab };
+    }
+  }
+  return { cols, blank: true, hasTab };
+}
+
+function buildIndentGuideDecorations(view: EditorView, tabSize: number): DecorationSet {
+  const doc = view.state.doc;
+  // 若文档中存在 2 空格缩进（如常见 Markdown 列表），优先按 2 列对齐，否则按 tabSize
+  let step = tabSize;
+  const sampleEnd = Math.min(doc.lines, 200);
+  for (let ln = 1; ln <= sampleEnd; ln++) {
+    const m = measureLeadingCols(doc.line(ln).text, tabSize);
+    if (!m.blank && !m.hasTab && m.cols % 4 === 2) {
+      step = 2;
+      break;
+    }
+  }
+
+  const builder = new RangeSetBuilder<Decoration>();
+  const seen = new Set<number>();
+
+  for (const { from, to } of view.visibleRanges) {
+    const startLn = doc.lineAt(from).number;
+    const endLn = doc.lineAt(to).number;
+
+    const lineInfos: { ln: number; from: number; cols: number; blank: boolean }[] = [];
+    for (let ln = startLn; ln <= endLn; ln++) {
+      if (seen.has(ln)) continue;
+      seen.add(ln);
+      const line = doc.line(ln);
+      const m = measureLeadingCols(line.text, tabSize);
+      lineInfos.push({ ln, from: line.from, cols: m.cols, blank: m.blank });
+    }
+
+    // 空行继承前后非空行的最小缩进层级，使参考线在空行处不断裂
+    let prevCols = 0;
+    const nextColsArr = new Array<number>(lineInfos.length).fill(0);
+    let nextCols = 0;
+    for (let i = lineInfos.length - 1; i >= 0; i--) {
+      if (!lineInfos[i].blank) nextCols = lineInfos[i].cols;
+      nextColsArr[i] = nextCols;
+    }
+
+    for (let i = 0; i < lineInfos.length; i++) {
+      const info = lineInfos[i];
+      const effectiveCols = info.blank ? Math.min(prevCols, nextColsArr[i]) : info.cols;
+      if (!info.blank) prevCols = info.cols;
+
+      const levels = Math.min(12, Math.floor(effectiveCols / step));
+      if (levels <= 0) continue;
+
+      const images: string[] = [];
+      const positions: string[] = [];
+      for (let k = 0; k < levels; k++) {
+        images.push("linear-gradient(var(--ui-border), var(--ui-border))");
+        positions.push(`calc(var(--cm-line-pad, 6px) + ${k * step + 0.5}ch) 0`);
+      }
+      const style = `background-image:${images.join(",")};background-position:${positions.join(",")};background-size:1px 100%;background-repeat:no-repeat;`;
+      builder.add(info.from, info.from, Decoration.line({ attributes: { style } }));
+    }
+  }
+
+  return builder.finish();
+}
+
+function createIndentGuidesPlugin(tabSize: number) {
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = buildIndentGuideDecorations(view, tabSize);
+      }
+      update(update: ViewUpdate) {
+        if (update.docChanged || update.viewportChanged) {
+          this.decorations = buildIndentGuideDecorations(update.view, tabSize);
+        }
+      }
+    },
+    { decorations: (v) => v.decorations }
+  );
+}
 
 const dynamicGutterPlugin = ViewPlugin.fromClass(
   class {
@@ -308,8 +402,12 @@ interface Props {
   language?: string;
   /** 是否显示行号 */
   showLineNumbers?: boolean;
+  /** 是否显示缩进参考线（Markdown 编辑） */
+  showIndentGuides?: boolean;
   /** Tab 缩进宽度（空格数） */
   tabSize?: number;
+  /** Tab 键是否使用制表符缩进 */
+  indentWithTabs?: boolean;
   /** 是否自动换行 */
   wrap?: boolean;
   /** 暴露 EditorView 实例给父组件（右键菜单复制/剪切/粘贴用） */
@@ -322,6 +420,10 @@ interface Props {
   onPasteImage?: (file: File) => Promise<string | null>;
   /** 选区变化时回调选中字符数 */
   onSelectionChange?: (selectedChars: number) => void;
+  /** 光标所在行变化时回调 1-based 行号 */
+  onCursorLineChange?: (line: number) => void;
+  /** 滚动时顶部可见行变化回调 1-based 行号 */
+  onScrollLineChange?: (line: number) => void;
   /** 文档基准内容（最近一次打开或保存时的文本，用于精确比对每行变更） */
   savedValue?: string;
 }
@@ -334,11 +436,15 @@ export default function MarkdownEditor({
   editorRef,
   language = "md",
   showLineNumbers = true,
+  showIndentGuides = false,
   tabSize = 4,
+  indentWithTabs = false,
   wrap = true,
   readOnly = false,
   onPasteImage,
   onSelectionChange,
+  onCursorLineChange,
+  onScrollLineChange,
   savedValue,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -346,6 +452,7 @@ export default function MarkdownEditor({
   const themeComp = useRef(new Compartment());
   const langComp = useRef(new Compartment());
   const mdCodeComp = useRef(new Compartment());
+  const indentGuidesComp = useRef(new Compartment());
   const lineNumComp = useRef(new Compartment());
   const changeGutterComp = useRef(new Compartment());
   const tabSizeComp = useRef(new Compartment());
@@ -360,6 +467,10 @@ export default function MarkdownEditor({
   onPasteImageRef.current = onPasteImage;
   const onSelectionChangeRef = useRef(onSelectionChange);
   onSelectionChangeRef.current = onSelectionChange;
+  const onCursorLineChangeRef = useRef(onCursorLineChange);
+  onCursorLineChangeRef.current = onCursorLineChange;
+  const onScrollLineChangeRef = useRef(onScrollLineChange);
+  onScrollLineChangeRef.current = onScrollLineChange;
   const suppressOnChangeRef = useRef(false);
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -381,7 +492,10 @@ export default function MarkdownEditor({
         syntaxHighlighting(defaultHighlightStyle),
         highlightActiveLine(),
         keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
-        tabSizeComp.current.of([indentUnit.of(" ".repeat(tabSize)), EditorState.tabSize.of(tabSize)]),
+        tabSizeComp.current.of([
+          indentUnit.of(indentWithTabs ? "\t" : " ".repeat(tabSize)),
+          EditorState.tabSize.of(tabSize),
+        ]),
         langComp.current.of(resolveLanguageExtension(language)),
         wrapComp.current.of(wrap ? EditorView.lineWrapping : []),
         readOnlyComp.current.of([
@@ -391,6 +505,9 @@ export default function MarkdownEditor({
         // 页内查找：状态 + 命中高亮（无 keymap/panel，快捷键与 UI 由 App 层自绘）
         search(),
         mdCodeComp.current.of(language === "md" ? markdownCodePlugin : []),
+        indentGuidesComp.current.of(
+          language === "md" && showIndentGuides ? createIndentGuidesPlugin(tabSize) : []
+        ),
         dynamicGutterPlugin,
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !suppressOnChangeRef.current) {
@@ -399,6 +516,10 @@ export default function MarkdownEditor({
           if (update.selectionSet || update.docChanged) {
             const count = update.state.selection.ranges.reduce((sum, r) => sum + (r.to - r.from), 0);
             onSelectionChangeRef.current?.(count);
+            if (onCursorLineChangeRef.current) {
+              const line = update.state.doc.lineAt(update.state.selection.main.head).number;
+              onCursorLineChangeRef.current(line);
+            }
           }
         }),
         EditorView.domEventHandlers({
@@ -445,7 +566,25 @@ export default function MarkdownEditor({
     viewRef.current = view;
     if (editorRef) editorRef.current = view;
     onScrollerRef.current?.(view.scrollDOM as HTMLDivElement);
+    let scrollRaf = 0;
+    const onScroll = () => {
+      if (!onScrollLineChangeRef.current || scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        const cb = onScrollLineChangeRef.current;
+        if (!cb) return;
+        const st = view.scrollDOM.scrollTop;
+        const ratio = Math.min(1, st / 240);
+        const offset = 40 + Math.max(0, view.scrollDOM.clientHeight * 0.5 - 40) * ratio;
+        const block = view.lineBlockAtHeight(st + offset);
+        const line = view.state.doc.lineAt(block.from).number;
+        cb(line);
+      });
+    };
+    view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
+      view.scrollDOM.removeEventListener("scroll", onScroll);
       onScrollerRef.current?.(null);
       if (editorRef) editorRef.current = null;
       lastSavedSyncedRef.current = undefined;
@@ -465,9 +604,12 @@ export default function MarkdownEditor({
       effects: [
         langComp.current.reconfigure(resolveLanguageExtension(language)),
         mdCodeComp.current.reconfigure(language === "md" ? markdownCodePlugin : []),
+        indentGuidesComp.current.reconfigure(
+          language === "md" && showIndentGuides ? createIndentGuidesPlugin(tabSize) : []
+        ),
       ],
     });
-  }, [language]);
+  }, [language, showIndentGuides, tabSize]);
 
   useEffect(() => {
     viewRef.current?.dispatch({
@@ -481,11 +623,11 @@ export default function MarkdownEditor({
   useEffect(() => {
     viewRef.current?.dispatch({
       effects: tabSizeComp.current.reconfigure([
-        indentUnit.of(" ".repeat(tabSize)),
+        indentUnit.of(indentWithTabs ? "\t" : " ".repeat(tabSize)),
         EditorState.tabSize.of(tabSize),
       ]),
     });
-  }, [tabSize]);
+  }, [tabSize, indentWithTabs]);
 
   useEffect(() => {
     viewRef.current?.dispatch({

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import type { FileEntry } from "../types";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { DocKind, FileEntry } from "../types";
 import { api } from "../lib/tauri";
 import { isMac } from "../lib/platform";
 import ContextMenu from "./ContextMenu";
@@ -28,6 +28,124 @@ interface SidebarProps {
     opts?: { defaultValue?: string; placeholder?: string }
   ) => Promise<string | null>;
   onToast: (msg: string) => void;
+  /** 当前打开文档类型与内容（用于大纲视图） */
+  activeKind?: DocKind;
+  activeContent?: string;
+  activeWordCount?: number;
+  folderCountMode?: "md" | "all";
+  activeOutlineLine?: number | null;
+  onActiveOutlineLineChange?: (line: number | null) => void;
+  onJumpToLine?: (line: number) => void;
+}
+
+const MD_EXT_RE = /\.(?:md|markdown|mdown|mkd)$/i;
+
+function countFolderFiles(entry: FileEntry, mode: "md" | "all"): number {
+  if (!entry.isDir) {
+    return mode === "md" ? (MD_EXT_RE.test(entry.name) ? 1 : 0) : 1;
+  }
+  let total = 0;
+  for (const child of entry.children ?? []) {
+    total += countFolderFiles(child, mode);
+  }
+  return total;
+}
+
+interface OutlineItem {
+  level: number;
+  text: string;
+  line: number;
+}
+
+interface OutlineNode extends OutlineItem {
+  children: OutlineNode[];
+}
+
+function buildOutlineTree(items: OutlineItem[]): OutlineNode[] {
+  const roots: OutlineNode[] = [];
+  const stack: OutlineNode[] = [];
+  for (const item of items) {
+    const node: OutlineNode = { ...item, children: [] };
+    while (stack.length > 0 && stack[stack.length - 1].level >= node.level) {
+      stack.pop();
+    }
+    if (stack.length === 0) {
+      roots.push(node);
+    } else {
+      stack[stack.length - 1].children.push(node);
+    }
+    stack.push(node);
+  }
+  return roots;
+}
+
+function filterTreeByQuery(entry: FileEntry, q: string): FileEntry | null {
+  const selfMatch = entry.name.toLowerCase().includes(q);
+  if (!entry.isDir) {
+    return selfMatch ? entry : null;
+  }
+  const filteredChildren = (entry.children ?? [])
+    .map((c) => filterTreeByQuery(c, q))
+    .filter((c): c is FileEntry => c !== null);
+  if (selfMatch || filteredChildren.length > 0) {
+    return {
+      ...entry,
+      children: filteredChildren.length > 0 ? filteredChildren : entry.children,
+    };
+  }
+  return null;
+}
+
+function filterOutlineByQuery(node: OutlineNode, q: string): OutlineNode | null {
+  const selfMatch = node.text.toLowerCase().includes(q);
+  const filteredChildren = node.children
+    .map((c) => filterOutlineByQuery(c, q))
+    .filter((c): c is OutlineNode => c !== null);
+  if (selfMatch || filteredChildren.length > 0) {
+    return {
+      ...node,
+      children: filteredChildren.length > 0 ? filteredChildren : node.children,
+    };
+  }
+  return null;
+}
+
+function collectDirPaths(entry: FileEntry | null, out = new Set<string>()): Set<string> {
+  if (!entry || !entry.isDir) return out;
+  out.add(entry.path);
+  for (const c of entry.children ?? []) {
+    if (c.isDir) collectDirPaths(c, out);
+  }
+  return out;
+}
+
+function extractMarkdownOutline(content: string): OutlineItem[] {
+  const items: OutlineItem[] = [];
+  const lines = content.split(/\r?\n/);
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trimStart();
+    const fenceMatch = /^(```+|~~~+)/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!fence) {
+        fence = marker;
+      } else if (fence === marker) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fence) continue;
+    const h = /^(#{1,6})[ \t]+(.+?)\s*#*\s*$/.exec(trimmed);
+    if (h) {
+      const text = h[2].replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").trim();
+      if (text) {
+        items.push({ level: h[1].length, text, line: i + 1 });
+      }
+    }
+  }
+  return items;
 }
 
 interface MenuState {
@@ -52,7 +170,54 @@ export default function Sidebar({
   askConfirm,
   askPrompt,
   onToast,
+  activeKind,
+  activeContent,
+  activeWordCount,
+  folderCountMode = "md",
+  activeOutlineLine: externalOutlineLine,
+  onActiveOutlineLineChange,
+  onJumpToLine,
 }: SidebarProps) {
+  const [tab, setTab] = useState<"files" | "outline">("files");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [collapsedOutline, setCollapsedOutline] = useState<Set<number>>(() => new Set());
+  const [localOutlineLine, setLocalOutlineLine] = useState<number | null>(null);
+  const activeOutlineLine = externalOutlineLine !== undefined ? externalOutlineLine : localOutlineLine;
+  const setActiveOutlineLine = (line: number | null) => {
+    setLocalOutlineLine(line);
+    onActiveOutlineLineChange?.(line);
+  };
+  useEffect(() => {
+    setCollapsedOutline(new Set());
+    setLocalOutlineLine(null);
+  }, [currentPath]);
+  const outlineTree = useMemo(() => {
+    if (tab !== "outline" || activeKind !== "md" || !activeContent) return [];
+    return buildOutlineTree(extractMarkdownOutline(activeContent));
+  }, [tab, activeKind, activeContent]);
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const displayRoot = useMemo(() => {
+    if (!root || !trimmedQuery) return root;
+    return filterTreeByQuery(root, trimmedQuery);
+  }, [root, trimmedQuery]);
+  const searchExpandedPaths = useMemo(
+    () => (trimmedQuery && displayRoot ? collectDirPaths(displayRoot) : null),
+    [trimmedQuery, displayRoot]
+  );
+  const displayOutlineTree = useMemo(() => {
+    if (!trimmedQuery) return outlineTree;
+    return outlineTree
+      .map((n) => filterOutlineByQuery(n, trimmedQuery))
+      .filter((n): n is OutlineNode => n !== null);
+  }, [outlineTree, trimmedQuery]);
+  const toggleOutlineNode = (line: number) => {
+    setCollapsedOutline((prev) => {
+      const next = new Set(prev);
+      if (next.has(line)) next.delete(line);
+      else next.add(line);
+      return next;
+    });
+  };
   const clampWidth = (w: number) => {
     const max = Math.max(180, window.innerWidth - 320);
     return Math.max(180, Math.min(max, Math.round(w)));
@@ -272,60 +437,142 @@ export default function Sidebar({
 
   return (
     <div className="sidebar" style={{ width }}>
-      <div
-        className={`sidebar-tree${root ? "" : " empty"}`}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setMenu({ x: e.clientX, y: e.clientY, entry: null });
-        }}
-      >
-        {root ? (
-          <TreeNode
-            entry={root}
-            currentPath={currentPath}
-            onOpenFile={onOpenFile}
-            onContextMenu={handleContextMenu}
-            renaming={renaming}
-            expandedPaths={expandedPaths}
-            onToggleDir={toggleDir}
-            onRenameEnd={handleRename}
-            onRenameCancel={() => setRenaming(null)}
-          />
-        ) : (
-          <div className="tree-empty">点击下方按钮或拖拽文件夹到窗口</div>
+      <div className="sidebar-tabs" role="tablist" aria-label="侧边栏视图">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "files"}
+          className={`sidebar-tab${tab === "files" ? " active" : ""}`}
+          onClick={() => setTab("files")}
+        >
+          文件
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "outline"}
+          className={`sidebar-tab${tab === "outline" ? " active" : ""}`}
+          onClick={() => setTab("outline")}
+        >
+          大纲
+        </button>
+      </div>
+
+      <div className="sidebar-search">
+        <Icon name="search" size={13} className="sidebar-search-icon" />
+        <input
+          type="text"
+          className="sidebar-search-input"
+          placeholder={tab === "files" ? "搜索文件…" : "搜索大纲…"}
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && searchQuery) {
+              e.stopPropagation();
+              setSearchQuery("");
+            }
+          }}
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            className="sidebar-search-clear"
+            aria-label="清空搜索"
+            onClick={() => setSearchQuery("")}
+          >
+            <Icon name="close" size={11} />
+          </button>
         )}
       </div>
 
-      <div className="sidebar-header">
-        <span className="title" title={root?.path ?? ""}>
-          {root ? root.name : "未打开文件夹"}
-        </span>
-        <button className="icon-btn" title="打开文件夹" aria-label="打开文件夹" onClick={onOpenDir}>
-          <Icon name="folder" size={15} />
-        </button>
-        <button
-          className="icon-btn"
-          title={allExpanded ? "全部折叠" : "全部展开"}
-          aria-label={allExpanded ? "全部折叠" : "全部展开"}
-          onClick={toggleExpandAll}
-          disabled={!root}
-        >
-          <Icon name={allExpanded ? "collapseAll" : "expandAll"} size={15} />
-        </button>
-        <button className="icon-btn" title="刷新" aria-label="刷新" onClick={onRefresh} disabled={!root}>
-          <Icon name="refresh" size={15} />
-        </button>
-        <button
-          className="icon-btn"
-          title="关闭文件夹"
-          aria-label="关闭文件夹"
-          onClick={onCloseDir}
-          disabled={!root}
-        >
-          <Icon name="close" size={15} />
-        </button>
-      </div>
+      {tab === "files" ? (
+        <>
+          <div
+            className={`sidebar-tree${displayRoot ? "" : " empty"}`}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMenu({ x: e.clientX, y: e.clientY, entry: null });
+            }}
+          >
+            {displayRoot ? (
+              <TreeNode
+                entry={displayRoot}
+                currentPath={currentPath}
+                onOpenFile={onOpenFile}
+                onContextMenu={handleContextMenu}
+                renaming={renaming}
+                expandedPaths={searchExpandedPaths ?? expandedPaths}
+                onToggleDir={toggleDir}
+                onRenameEnd={handleRename}
+                onRenameCancel={() => setRenaming(null)}
+                folderCountMode={folderCountMode}
+                activeWordCount={activeWordCount}
+              />
+            ) : (
+              <div className="tree-empty">
+                {root && trimmedQuery ? "无匹配文件" : "点击下方按钮或拖拽文件夹到窗口"}
+              </div>
+            )}
+          </div>
+
+          <div className="sidebar-header">
+            <span className="title" title={root?.path ?? ""}>
+              {root ? root.name : "未打开文件夹"}
+            </span>
+            <button className="icon-btn" title="打开文件夹" aria-label="打开文件夹" onClick={onOpenDir}>
+              <Icon name="folder" size={15} />
+            </button>
+            <button
+              className="icon-btn"
+              title={allExpanded ? "全部折叠" : "全部展开"}
+              aria-label={allExpanded ? "全部折叠" : "全部展开"}
+              onClick={toggleExpandAll}
+              disabled={!root}
+            >
+              <Icon name={allExpanded ? "collapseAll" : "expandAll"} size={15} />
+            </button>
+            <button className="icon-btn" title="刷新" aria-label="刷新" onClick={onRefresh} disabled={!root}>
+              <Icon name="refresh" size={15} />
+            </button>
+            <button
+              className="icon-btn"
+              title="关闭文件夹"
+              aria-label="关闭文件夹"
+              onClick={onCloseDir}
+              disabled={!root}
+            >
+              <Icon name="close" size={15} />
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className={`sidebar-outline${displayOutlineTree.length === 0 ? " empty" : ""}`}>
+          {displayOutlineTree.length > 0 ? (
+            displayOutlineTree.map((node) => (
+              <OutlineTreeNode
+                key={`${node.line}-${node.text}`}
+                node={node}
+                collapsed={trimmedQuery ? EMPTY_COLLAPSED : collapsedOutline}
+                activeLine={activeOutlineLine}
+                onToggle={toggleOutlineNode}
+                onSelect={(line) => {
+                  setActiveOutlineLine(line);
+                  onJumpToLine?.(line);
+                }}
+              />
+            ))
+          ) : (
+            <div className="tree-empty">
+              {activeKind === undefined
+                ? "暂无打开的文件"
+                : trimmedQuery && outlineTree.length > 0
+                  ? "无匹配大纲"
+                  : "当前文件暂无大纲"}
+            </div>
+          )}
+        </div>
+      )}
 
       <div
         className="sidebar-resizer"
@@ -354,6 +601,62 @@ export default function Sidebar({
   );
 }
 
+const EMPTY_COLLAPSED = new Set<number>();
+
+function OutlineTreeNode({
+  node,
+  collapsed,
+  activeLine,
+  onToggle,
+  onSelect,
+}: {
+  node: OutlineNode;
+  collapsed: Set<number>;
+  activeLine: number | null;
+  onToggle: (line: number) => void;
+  onSelect: (line: number) => void;
+}) {
+  const hasChildren = node.children.length > 0;
+  const open = hasChildren && !collapsed.has(node.line);
+  return (
+    <div>
+      <div
+        className={`tree-node${activeLine === node.line ? " active" : ""}`}
+        style={{ paddingLeft: 6 }}
+        title={node.text}
+        onClick={() => onSelect(node.line)}
+      >
+        <span
+          className={`arrow${hasChildren ? "" : " placeholder"}${open ? " open" : ""}`}
+          onClick={(e) => {
+            if (!hasChildren) return;
+            e.stopPropagation();
+            onToggle(node.line);
+          }}
+        >
+          <Icon name="chevronRight" size={12} />
+        </span>
+        <span className="name">{node.text}</span>
+        <span className="tree-stat">H{node.level}</span>
+      </div>
+      {hasChildren && open && (
+        <div className="tree-children">
+          {node.children.map((child) => (
+            <OutlineTreeNode
+              key={`${child.line}-${child.text}`}
+              node={child}
+              collapsed={collapsed}
+              activeLine={activeLine}
+              onToggle={onToggle}
+              onSelect={onSelect}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface TreeNodeProps {
   entry: FileEntry;
   currentPath: string | null;
@@ -364,6 +667,8 @@ interface TreeNodeProps {
   onToggleDir: (path: string) => void;
   onRenameEnd: (entry: FileEntry, name: string) => void;
   onRenameCancel: () => void;
+  folderCountMode: "md" | "all";
+  activeWordCount?: number;
 }
 
 function TreeNode({
@@ -376,6 +681,8 @@ function TreeNode({
   onToggleDir,
   onRenameEnd,
   onRenameCancel,
+  folderCountMode,
+  activeWordCount,
 }: TreeNodeProps) {
   const isDir = entry.isDir;
   const open = isDir && expandedPaths.has(entry.path);
@@ -427,7 +734,27 @@ function TreeNode({
             onClick={(e) => e.stopPropagation()}
           />
         ) : (
-          <span className="name">{entry.name}</span>
+          <>
+            <span className="name">{entry.name}</span>
+            {isDir ? (
+              (() => {
+                const count = countFolderFiles(entry, folderCountMode);
+                if (count <= 0) return null;
+                return (
+                  <span className="tree-stat">
+                    {count}
+                    {folderCountMode === "md" ? "n" : "f"}
+                  </span>
+                );
+              })()
+            ) : (
+              (() => {
+                const wc = isActive && activeWordCount !== undefined ? activeWordCount : entry.wordCount;
+                if (wc === undefined) return null;
+                return <span className="tree-stat">{wc}w</span>;
+              })()
+            )}
+          </>
         )}
       </div>
       {isDir && open && entry.children && (
@@ -444,6 +771,8 @@ function TreeNode({
               onToggleDir={onToggleDir}
               onRenameEnd={onRenameEnd}
               onRenameCancel={onRenameCancel}
+              folderCountMode={folderCountMode}
+              activeWordCount={activeWordCount}
             />
           ))}
         </div>

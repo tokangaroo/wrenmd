@@ -131,14 +131,113 @@ export interface EnhanceOptions {
   taskLines?: TaskLine[];
   onTaskToggle?: (line: number, checked: boolean) => void;
   onToast?: (msg: string) => void;
+  foldable?: boolean;
 }
 
-// 渲染后处理：任务列表 checkbox + mermaid + 图片兜底
+// 渲染后处理：任务列表 checkbox + 折叠标题/缩进 + mermaid + 图片兜底
 export async function enhanceRendered(root: HTMLElement, theme: "light" | "dark", opts?: EnhanceOptions) {
   enhanceTaskLists(root, opts);
+  if (opts?.foldable ?? true) {
+    enhanceHeadingFold(root);
+    enhanceIndentFold(root);
+  } else {
+    cleanupFold(root);
+  }
   enhanceImages(root);
   enhanceCodeBlocks(root, opts);
   await renderMermaid(root, theme);
+}
+
+const FOLD_CHEVRON_SVG =
+  '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5 9 4.5"/></svg>';
+
+function createFoldButton(label: string, extraClass?: string): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = extraClass ? `md-fold-btn ${extraClass}` : "md-fold-btn";
+  btn.setAttribute("aria-label", label);
+  btn.innerHTML = FOLD_CHEVRON_SVG;
+  return btn;
+}
+
+function headingLevel(el: Element): number {
+  const m = /^H([1-6])$/.exec(el.tagName);
+  return m ? Number(m[1]) : 0;
+}
+
+/** 根据所有已折叠标题重新计算每个直属子元素的显隐（正确处理嵌套 H1 > H2 > H3） */
+function syncHeadingFoldVisibility(root: HTMLElement) {
+  const foldedStack: number[] = [];
+  for (const child of Array.from(root.children)) {
+    const level = headingLevel(child);
+    if (level > 0) {
+      while (foldedStack.length > 0 && foldedStack[foldedStack.length - 1] >= level) {
+        foldedStack.pop();
+      }
+      child.classList.toggle("md-fold-hidden", foldedStack.length > 0);
+      if (child.classList.contains("md-folded")) {
+        foldedStack.push(level);
+      }
+    } else {
+      child.classList.toggle("md-fold-hidden", foldedStack.length > 0);
+    }
+  }
+}
+
+/** 标题折叠：悬停显示折叠箭头，折叠后常显并收起至下一个同级/更高级标题前 */
+function enhanceHeadingFold(root: HTMLElement) {
+  for (const child of Array.from(root.children)) {
+    const level = headingLevel(child);
+    if (level === 0) continue;
+    const h = child as HTMLElement;
+    if (h.dataset.foldInit) continue;
+    // 仅当标题后有归属内容时才显示折叠按钮
+    const next = h.nextElementSibling;
+    if (!next || (headingLevel(next) > 0 && headingLevel(next) <= level)) continue;
+    h.dataset.foldInit = "1";
+    h.classList.add("md-foldable-heading");
+    const btn = createFoldButton("折叠标题");
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      h.classList.toggle("md-folded");
+      syncHeadingFoldVisibility(root);
+    });
+    h.insertBefore(btn, h.firstChild);
+  }
+}
+
+/** 缩进折叠：含子列表或嵌套块（ul/ol/blockquote/pre）的列表项可折叠 */
+function enhanceIndentFold(root: HTMLElement) {
+  root.querySelectorAll("li").forEach((li) => {
+    const el = li as HTMLElement;
+    if (el.dataset.foldInit) return;
+    const hasNested = Array.from(el.children).some((c) =>
+      c.tagName === "UL" || c.tagName === "OL" || c.tagName === "BLOCKQUOTE" || c.tagName === "PRE"
+    );
+    if (!hasNested) return;
+    el.dataset.foldInit = "1";
+    el.classList.add("md-foldable-li");
+    const btn = createFoldButton("折叠缩进", "md-fold-indent-btn");
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      el.classList.toggle("md-folded");
+    });
+    el.insertBefore(btn, el.firstChild);
+  });
+}
+
+/** 关闭折叠时清理已注入的折叠按钮与状态 */
+function cleanupFold(root: HTMLElement) {
+  root.querySelectorAll(".md-fold-btn").forEach((btn) => btn.remove());
+  root.querySelectorAll<HTMLElement>("[data-fold-init]").forEach((el) => {
+    delete el.dataset.foldInit;
+    el.classList.remove("md-foldable-heading", "md-foldable-li", "md-folded");
+  });
+  root.querySelectorAll(".md-fold-hidden").forEach((el) => {
+    el.classList.remove("md-fold-hidden");
+  });
 }
 
 function enhanceTaskLists(root: HTMLElement, opts?: EnhanceOptions) {

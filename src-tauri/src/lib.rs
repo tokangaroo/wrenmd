@@ -52,6 +52,7 @@ pub struct FileEntry {
     path: String,
     is_dir: bool,
     children: Option<Vec<FileEntry>>,
+    word_count: Option<usize>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -60,6 +61,19 @@ pub struct ContentWidths {
     compact: Option<u32>,
     normal: Option<u32>,
     wide: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDraft {
+    id: String,
+    path: Option<String>,
+    name: String,
+    content: String,
+    kind: String,
+    mode: String,
+    #[serde(default)]
+    saved_content: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -72,6 +86,10 @@ pub struct Settings {
     #[serde(default)]
     open_docs: Vec<String>,
     active_path: Option<String>,
+    #[serde(default)]
+    active_doc_id: Option<String>,
+    #[serde(default)]
+    session_drafts: Vec<SessionDraft>,
     #[serde(default)]
     workspace_dir: Option<String>,
     #[serde(default)]
@@ -101,9 +119,21 @@ pub struct Settings {
     #[serde(default)]
     show_recent_files: Option<bool>,
     #[serde(default)]
+    detect_all_files: Option<bool>,
+    #[serde(default)]
+    ignored_files: Vec<String>,
+    #[serde(default)]
+    folder_count_mode: Option<String>,
+    #[serde(default)]
     line_numbers: Option<bool>,
     #[serde(default)]
+    foldable: Option<bool>,
+    #[serde(default)]
+    indent_guides: Option<bool>,
+    #[serde(default)]
     tab_size: Option<u32>,
+    #[serde(default)]
+    indent_with_tabs: Option<bool>,
     #[serde(default)]
     editor_wrap: Option<bool>,
     #[serde(default)]
@@ -408,6 +438,61 @@ fn should_ignore(name: &str, is_dir: bool) -> bool {
     matches!(name, "node_modules" | "target" | "dist" | "build" | ".git")
 }
 
+fn count_words_str(content: &str) -> usize {
+    let mut cjk = 0usize;
+    let mut words = 0usize;
+    let mut in_word = false;
+    for ch in content.chars() {
+        if ('\u{4e00}'..='\u{9fff}').contains(&ch) {
+            cjk += 1;
+        }
+        let mapped = if matches!(
+            ch,
+            '#' | '>' | '*' | '`' | '~' | '-' | '_' | '[' | ']' | '(' | ')' | '!' | '|'
+        ) {
+            ' '
+        } else {
+            ch
+        };
+        if mapped.is_whitespace() {
+            if in_word {
+                words += 1;
+                in_word = false;
+            }
+        } else {
+            in_word = true;
+        }
+    }
+    if in_word {
+        words += 1;
+    }
+    cjk + words
+}
+
+fn file_word_count(path: &Path) -> Option<usize> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "pdf" | "zip" | "tar" | "gz" | "7z" | "exe" | "dll"
+    ) {
+        return None;
+    }
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    if bytes.iter().take(8192).any(|&b| b == 0) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    Some(count_words_str(&text))
+}
+
 fn scan_dir(dir: &Path) -> Vec<FileEntry> {
     let mut entries = vec![];
     if let Ok(read) = fs::read_dir(dir) {
@@ -418,16 +503,17 @@ fn scan_dir(dir: &Path) -> Vec<FileEntry> {
                 continue;
             }
             let path = item.path();
-            let children = if is_dir {
-                Some(scan_dir(&path))
+            let (children, word_count) = if is_dir {
+                (Some(scan_dir(&path)), None)
             } else {
-                None
+                (None, file_word_count(&path))
             };
             entries.push(FileEntry {
                 name,
                 path: path.to_string_lossy().to_string(),
                 is_dir,
                 children,
+                word_count,
             });
         }
     }
@@ -453,6 +539,7 @@ fn do_open_directory(path: &str) -> Result<FileEntry, String> {
         path: p.to_string_lossy().to_string(),
         is_dir: true,
         children: Some(scan_dir(&p)),
+        word_count: None,
     })
 }
 

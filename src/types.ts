@@ -3,6 +3,7 @@ export interface FileEntry {
   path: string;
   isDir: boolean;
   children?: FileEntry[];
+  wordCount?: number;
 }
 
 /** resolve_path 的返回：展开 ~ 后的绝对路径 + 存在性与类型 */
@@ -44,10 +45,26 @@ export interface FileContent {
   content: string;
 }
 
+export interface SessionDraft {
+  id: string;
+  path: string | null;
+  name: string;
+  content: string;
+  kind: "md" | "text";
+  mode: "read" | "edit";
+  savedContent?: string;
+}
+
 export interface Settings {
   recentFiles: string[];
   /** 欢迎页是否显示「最近打开」列表，默认显示 */
   showRecentFiles?: boolean;
+  /** 文件列表与快速切换是否显示所有类型文件（关闭时仅显示 Markdown） */
+  detectAllFiles?: boolean;
+  /** 侧边栏忽略的路径或正则表达式列表 */
+  ignoredFiles?: string[];
+  /** 侧边栏文件夹统计数量模式：仅 Markdown 或所有文件 */
+  folderCountMode?: "md" | "all";
   theme?: "system" | "light" | "dark";
   /** 侧边栏是否显示（⌘⇧B 开关） */
   sidebarVisible?: boolean;
@@ -55,6 +72,10 @@ export interface Settings {
   openDocs?: string[];
   /** 上次激活的文档路径 */
   activePath?: string | null;
+  /** 上次激活的文档 ID（兼容未命名草稿） */
+  activeDocId?: string | null;
+  /** 上次会话未保存的草稿内容（开启 restoreSession 时保留） */
+  sessionDrafts?: SessionDraft[];
   /** 上次打开的文件夹路径（重启时恢复左侧文件树） */
   workspaceDir?: string;
   /** 启动时是否继续上一个会话（恢复上次的标签与文件夹），默认关闭 */
@@ -75,8 +96,14 @@ export interface Settings {
   plainTextWrap?: boolean;
   /** 编辑器是否显示行号 */
   lineNumbers?: boolean;
+  /** 阅读视图是否显示标题与缩进折叠 */
+  foldable?: boolean;
+  /** Markdown 阅读与编辑视图是否显示缩进参考线 */
+  indentGuides?: boolean;
   /** 编辑器 Tab 缩进宽度（空格数） */
   tabSize?: number;
+  /** Tab 键是否使用制表符缩进（默认关闭，使用空格） */
+  indentWithTabs?: boolean;
   /** 编辑器自动换行（Markdown 编辑，默认开启） */
   editorWrap?: boolean;
   /** 代码与纯文本自动换行（默认关闭，横向滚动） */

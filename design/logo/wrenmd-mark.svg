@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 140 318 206">
+  <!-- 纯图形版（无底色，跟随 currentColor）：深浅背景、单色场景使用 -->
+  <path d="M120 252 C140 288 156 326 188 326 C220 326 238 290 256 268 C274 290 292 326 326 326 C364 326 384 256 398 180"
+        fill="none" stroke="currentColor" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="140" cy="200" r="17" fill="currentColor"/>
+</svg>

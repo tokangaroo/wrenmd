@@ -4,7 +4,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
 import { currentMonitor, getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { resolveContentWidths, type DocKind, type FileEntry, type OpenDoc, type Settings } from "./types";
+import { resolveContentWidths, type DocKind, type FileEntry, type OpenDoc, type SessionDraft, type Settings } from "./types";
 import { api } from "./lib/tauri";
 import { renderMarkdown, enhanceRendered, scanTaskLines } from "./lib/markdown";
 import Sidebar from "./components/Sidebar";
@@ -88,6 +88,100 @@ function ext(path: string): string {
 function kindFromPath(path: string): DocKind {
   if (isImagePath(path)) return "image";
   return MD_EXTS.includes(ext(path)) ? "md" : "text";
+}
+
+function compileIgnoreMatchers(patterns: string[]): ((relPath: string, name: string, isDir: boolean) => boolean)[] {
+  const matchers: ((relPath: string, name: string, isDir: boolean) => boolean)[] = [];
+  for (const raw of patterns) {
+    const rule = raw.trim();
+    if (!rule) continue;
+    // /pattern/flags 形式正则
+    const slashRe = /^\/(.+)\/([gimsuy]*)$/.exec(rule);
+    if (slashRe) {
+      try {
+        const re = new RegExp(slashRe[1], slashRe[2].replace(/[gy]/g, ""));
+        matchers.push((relPath, name) => re.test(relPath) || re.test(name));
+      } catch {
+        // 忽略无效正则
+      }
+      continue;
+    }
+    // 含正则元字符（且非纯 glob）时按正则匹配
+    if (/[\\^$()[\]{}|+]/.test(rule) || /\.\*/.test(rule)) {
+      try {
+        const re = new RegExp(rule);
+        matchers.push((relPath, name) => re.test(relPath) || re.test(name));
+      } catch {
+        // 忽略无效正则
+      }
+      continue;
+    }
+    // 简单通配符 * / ?
+    if (/[*?]/.test(rule)) {
+      const escaped = rule
+        .replace(/\\/g, "/")
+        .replace(/^\/+/, "")
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replace(/\*\*/g, ".*")
+        .replace(/\*/g, "[^/]*")
+        .replace(/\?/g, "[^/]");
+      const re = new RegExp(`^${escaped}$`);
+      matchers.push((relPath, name) => re.test(relPath) || re.test(name));
+      continue;
+    }
+    // 普通路径或文件/目录名
+    const norm = rule.replace(/\\/g, "/").replace(/^\.\/+|^\/+|\/+$/g, "");
+    if (!norm) continue;
+    matchers.push(
+      (relPath, name) => relPath === norm || relPath.startsWith(`${norm}/`) || name === norm
+    );
+  }
+  return matchers;
+}
+
+function findHeadingLineAtOrBefore(content: string, targetLine: number): number | null {
+  const lines = content.split(/\r?\n/);
+  const limit = Math.min(targetLine, lines.length);
+  let fence: string | null = null;
+  let lastHeading: number | null = null;
+  for (let i = 0; i < limit; i++) {
+    const trimmed = lines[i].trimStart();
+    const fm = /^(```+|~~~+)/.exec(trimmed);
+    if (fm) {
+      const m = fm[1][0];
+      if (!fence) fence = m;
+      else if (fence === m) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    if (/^(#{1,6})[ \t]+.+/.test(trimmed)) {
+      lastHeading = i + 1;
+    }
+  }
+  return lastHeading;
+}
+
+function filterWorkspaceTree(
+  entry: FileEntry,
+  onlyMarkdown: boolean,
+  ignoreMatchers: ((relPath: string, name: string, isDir: boolean) => boolean)[],
+  parentRel = ""
+): FileEntry {
+  if (!entry.isDir) return entry;
+  const children = entry.children
+    ? entry.children
+        .filter((c) => {
+          const rel = parentRel ? `${parentRel}/${c.name}` : c.name;
+          if (ignoreMatchers.some((m) => m(rel, c.name, c.isDir))) return false;
+          if (onlyMarkdown && !c.isDir && !MD_EXTS.includes(ext(c.name))) return false;
+          return true;
+        })
+        .map((c) => {
+          const rel = parentRel ? `${parentRel}/${c.name}` : c.name;
+          return filterWorkspaceTree(c, onlyMarkdown, ignoreMatchers, rel);
+        })
+    : undefined;
+  return { ...entry, children };
 }
 
 /** 打开时的默认模式：image/binary 恒为 read，其余全部遵循设置里的默认打开模式（默认预览） */
@@ -197,6 +291,8 @@ export default function App() {
   const [settings, setSettings] = useState<Settings>({ recentFiles: [] });
   const [docs, setDocs] = useState<OpenDoc[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeOutlineLine, setActiveOutlineLine] = useState<number | null>(null);
+  const ignoreScrollFollowRef = useRef(0);
   const [root, setRoot] = useState<FileEntry | null>(null);
   const [sidebarVisible, setSidebarVisible] = useState(false);
   const [theme, setTheme] = useState<Theme>("system");
@@ -304,12 +400,24 @@ export default function App() {
     [theme, systemDark]
   );
   const lineNumbersOn = settings.lineNumbers ?? true;
+  const foldable = settings.foldable ?? true;
+  const indentGuides = settings.indentGuides ?? true;
   const savedValue = active
     ? active.dirty
       ? (savedContentRef.current[active.id] ?? active.content)
       : (savedContentRef.current[active.id] = active.content)
     : undefined;
   const tabSize = settings.tabSize ?? 4;
+  const indentWithTabs = settings.indentWithTabs ?? false;
+  const detectAllFiles = settings.detectAllFiles ?? true;
+  const folderCountMode = settings.folderCountMode ?? "md";
+  const ignoredFiles = settings.ignoredFiles ?? [];
+  const visibleRoot = useMemo(() => {
+    if (!root) return root;
+    const matchers = compileIgnoreMatchers(ignoredFiles);
+    if (detectAllFiles && matchers.length === 0) return root;
+    return filterWorkspaceTree(root, !detectAllFiles, matchers);
+  }, [root, detectAllFiles, ignoredFiles]);
   const editorWrap = settings.editorWrap ?? true;
   const codeWrap = settings.codeWrap ?? settings.plainTextWrap ?? false;
   const contentWidth = settings.contentWidth ?? "normal";
@@ -386,10 +494,17 @@ export default function App() {
       setTheme(effective.theme ?? "system");
       // 侧边栏可见性仅主窗口恢复；新窗口（⌘N）完全从零开始，像 VS Code 新窗口
       setSidebarVisible(isMain ? effective.sidebarVisible ?? false : false);
-      // 会话恢复：仅在设置开启且为主窗口时，还原上次的标签
+      // 会话恢复：仅在设置开启且为主窗口时，还原上次的标签（含未保存草稿）
       if (isMain && effective.restoreSession) {
         const paths = [...new Set((effective.openDocs ?? []).filter(Boolean))];
-        if (paths.length) {
+        const drafts = effective.sessionDrafts ?? [];
+        const draftByPath = new Map<string, SessionDraft>();
+        const untitledDrafts: SessionDraft[] = [];
+        for (const d of drafts) {
+          if (d.path) draftByPath.set(d.path, d);
+          else untitledDrafts.push(d);
+        }
+        if (paths.length || untitledDrafts.length) {
           const textPaths = paths.filter((p) => {
             const k = kindFromPath(p);
             return k === "md" || k === "text";
@@ -431,17 +546,31 @@ export default function App() {
           for (const p of paths) {
             const k = kindFromPath(p);
             if (k === "md" || k === "text") {
-              const text = textMap.get(p);
-              if (text === undefined) continue; // 文件已删除或不可读，跳过
-              restored.push({
-                id: p,
-                path: p,
-                name: basename(p),
-                content: text,
-                dirty: false,
-                mode: defaultModeFor(p, k, effective.defaultOpenMode),
-                kind: k,
-              });
+              const diskText = textMap.get(p);
+              const draft = draftByPath.get(p);
+              if (diskText === undefined && !draft) continue; // 文件已删除且无草稿，跳过
+              if (draft) {
+                savedContentRef.current[p] = draft.savedContent ?? diskText ?? draft.content;
+                restored.push({
+                  id: p,
+                  path: p,
+                  name: basename(p),
+                  content: draft.content,
+                  dirty: true,
+                  mode: draft.mode,
+                  kind: k,
+                });
+              } else {
+                restored.push({
+                  id: p,
+                  path: p,
+                  name: basename(p),
+                  content: diskText!,
+                  dirty: false,
+                  mode: defaultModeFor(p, k, effective.defaultOpenMode),
+                  kind: k,
+                });
+              }
             } else if (existingOther.has(p)) {
               restored.push({
                 id: p,
@@ -454,20 +583,35 @@ export default function App() {
               });
             }
           }
+          for (const d of untitledDrafts) {
+            restored.push({
+              id: d.id,
+              path: null,
+              name: d.name,
+              content: d.content,
+              dirty: true,
+              mode: d.mode,
+              kind: d.kind,
+            });
+          }
           if (restored.length) {
             // 与启动期间（如双击文件冷启动）已打开的文档合并，而不是直接覆写
             const existing = docsRef.current;
             const merged = [
-              ...restored.filter((r) => !existing.some((e) => samePath(e.path, r.path))),
+              ...restored.filter((r) => !existing.some((e) => (e.path && r.path ? samePath(e.path, r.path) : e.id === r.id))),
               ...existing,
             ];
             docsRef.current = merged;
             setDocs(merged);
             if (!activeIdRef.current) {
               const activeDoc =
-                effective.activePath && restored.some((d) => samePath(d.path, effective.activePath))
-                  ? restored.find((d) => samePath(d.path, effective.activePath))!
-                  : restored[0];
+                (effective.activeDocId
+                  ? restored.find((d) => d.id === effective.activeDocId)
+                  : undefined) ??
+                (effective.activePath
+                  ? restored.find((d) => samePath(d.path, effective.activePath))
+                  : undefined) ??
+                restored[0];
               activeIdRef.current = activeDoc.id;
               setActiveId(activeDoc.id);
               setTitle(docTitle(activeDoc));
@@ -657,16 +801,46 @@ export default function App() {
     };
   }, [saveSettings]);
 
+  const buildSessionDrafts = useCallback((list: OpenDoc[] = docsRef.current): SessionDraft[] => {
+    return list
+      .filter((d) => (d.kind === "md" || d.kind === "text") && d.dirty)
+      .map((d) => ({
+        id: d.id,
+        path: d.path,
+        name: d.name,
+        content: d.content,
+        kind: d.kind === "text" ? "text" : "md",
+        mode: d.mode,
+        savedContent: d.path ? savedContentRef.current[d.id] : undefined,
+      }));
+  }, []);
+
   // 持久化当前会话（是否在启动时恢复由设置 restoreSession 决定）
   const persistDocs = useCallback(
     (nextDocs: OpenDoc[], nextActiveId: string | null) => {
       saveSettings({
         openDocs: nextDocs.map((d) => d.path).filter((p): p is string => Boolean(p)),
         activePath: nextDocs.find((d) => d.id === nextActiveId)?.path ?? null,
+        activeDocId: nextActiveId,
+        sessionDrafts: settingsRef.current.restoreSession ? buildSessionDrafts(nextDocs) : [],
       });
     },
-    [saveSettings]
+    [saveSettings, buildSessionDrafts]
   );
+
+  // 开启「继续上一个会话」时，防抖自动同步未保存草稿，防止异常退出丢失
+  useEffect(() => {
+    if (!isMain || !settings.restoreSession) return;
+    const timer = window.setTimeout(() => {
+      saveSettings({
+        openDocs: docsRef.current.map((d) => d.path).filter((p): p is string => Boolean(p)),
+        activePath: docsRef.current.find((d) => d.id === activeIdRef.current)?.path ?? null,
+        activeDocId: activeIdRef.current,
+        sessionDrafts: buildSessionDrafts(),
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [docs, activeId, settings.restoreSession, saveSettings, buildSessionDrafts]);
 
   const addRecent = useCallback(
     (path: string) => {
@@ -1309,6 +1483,31 @@ export default function App() {
   );
   closeHandlerRef.current = async (event) => {
     if (closingRef.current) return;
+    // 开启「继续上一个会话」时：主窗口关闭不弹保存确认，直接持久化未保存草稿并关闭
+    if (isMain && settingsRef.current.restoreSession) {
+      event.preventDefault();
+      if (closeBusyRef.current) return;
+      closeBusyRef.current = true;
+      try {
+        const snapshot: Settings = {
+          ...settingsRef.current,
+          openDocs: docsRef.current.map((d) => d.path).filter((p): p is string => Boolean(p)),
+          activePath: docsRef.current.find((d) => d.id === activeIdRef.current)?.path ?? null,
+          activeDocId: activeIdRef.current,
+          sessionDrafts: buildSessionDrafts(),
+        };
+        await api.saveSettings(snapshot);
+        closingRef.current = true;
+        await getCurrentWindow().destroy();
+      } catch (e) {
+        closingRef.current = false;
+        console.error("关闭窗口保存会话失败", e);
+        showToast("保存会话失败");
+      } finally {
+        closeBusyRef.current = false;
+      }
+      return;
+    }
     const dirty = docsRef.current.filter(isUnsavedDirty);
     if (dirty.length === 0) return; // 没有未保存内容：交给 Tauri 正常销毁
     event.preventDefault();
@@ -1494,13 +1693,96 @@ export default function App() {
   }, [content, mode, kind]);
 
   useEffect(() => {
+    setActiveOutlineLine(null);
+  }, [activeId]);
+
+  useEffect(() => {
     if (kind !== "md" || mode !== "read" || !mdRef.current) return;
     enhanceRendered(mdRef.current, resolvedTheme, {
       taskLines,
       onTaskToggle: toggleTask,
       onToast: showToast,
+      foldable,
     });
-  }, [html, mode, kind, resolvedTheme, taskLines, toggleTask, showToast]);
+  }, [html, mode, kind, resolvedTheme, taskLines, toggleTask, showToast, foldable]);
+
+  // 预览视图：选区变化或点击标题/段落时同步左侧大纲选中项
+  const syncOutlineFromNode = useCallback((node: Node | null) => {
+    const host = mdRef.current;
+    if (!host || !node) return;
+    const el = node instanceof Element ? node : node.parentElement;
+    if (!el || !host.contains(el)) return;
+    const block = el.closest<HTMLElement>("[data-line]");
+    if (!block) return;
+    const line = Number(block.dataset.line);
+    if (!line) return;
+    if (/^H[1-6]$/.test(block.tagName)) {
+      setActiveOutlineLine(line);
+      return;
+    }
+    const headings = Array.from(host.querySelectorAll<HTMLElement>("h1[data-line],h2[data-line],h3[data-line],h4[data-line],h5[data-line],h6[data-line]"));
+    let best: number | null = null;
+    for (const h of headings) {
+      const hl = Number(h.dataset.line) || 0;
+      if (hl <= line) best = hl;
+      else break;
+    }
+    if (best !== null) setActiveOutlineLine(best);
+  }, []);
+
+  useEffect(() => {
+    if (kind !== "md" || mode !== "read") return;
+    const onSel = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) return;
+      syncOutlineFromNode(sel.anchorNode);
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => document.removeEventListener("selectionchange", onSel);
+  }, [kind, mode, syncOutlineFromNode]);
+
+  // 预览视图：滚动时自动高亮当前视口顶部的标题
+  useEffect(() => {
+    if (kind !== "md" || mode !== "read") return;
+    const scrollEl = contentScrollRef.current;
+    const host = mdRef.current;
+    if (!scrollEl || !host) return;
+    let raf = 0;
+    const updateActiveHeading = () => {
+      raf = 0;
+      const headings = Array.from(
+        host.querySelectorAll<HTMLElement>(
+          "h1[data-line],h2[data-line],h3[data-line],h4[data-line],h5[data-line],h6[data-line]"
+        )
+      ).filter((h) => !h.classList.contains("md-fold-hidden") && h.getClientRects().length > 0);
+      if (headings.length === 0) return;
+      const rect = scrollEl.getBoundingClientRect();
+      // 位于文档顶部时锚点在上方（选中第一个标题），向下滚动后平滑过渡到视口中线
+      const ratio = Math.min(1, scrollEl.scrollTop / 240);
+      const offset = 64 + Math.max(0, rect.height * 0.5 - 64) * ratio;
+      const threshold = rect.top + offset;
+      let best = Number(headings[0].dataset.line) || null;
+      for (const h of headings) {
+        if (h.getBoundingClientRect().top <= threshold) {
+          best = Number(h.dataset.line) || best;
+        } else {
+          break;
+        }
+      }
+      setActiveOutlineLine(best);
+    };
+    const onScroll = () => {
+      if (performance.now() < ignoreScrollFollowRef.current) return;
+      if (raf) return;
+      raf = requestAnimationFrame(updateActiveHeading);
+    };
+    updateActiveHeading();
+    scrollEl.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      scrollEl.removeEventListener("scroll", onScroll);
+    };
+  }, [kind, mode, html, activeId]);
 
   // 拖拽：文件夹→侧边栏树；单文件→开 Tab
   useEffect(() => {
@@ -1622,12 +1904,32 @@ export default function App() {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
-      // 模态对话框打开时屏蔽全部文档/设置快捷键，避免在弹窗背后误触发操作
-      if (dialogRef.current) return;
-      // 设置页打开时只响应 Cmd/Ctrl+, 关闭；其余快捷键作用于被遮挡的文档，直接屏蔽
+      // 屏蔽 WebView/浏览器原生快捷键（查找、打印、历史、下载、查看源码等），防止弹出浏览器 UI
+      const isAppShortcut =
+        key === "n" ||
+        key === "t" ||
+        key === "o" ||
+        key === "w" ||
+        key === "s" ||
+        key === "p" ||
+        key === "l" ||
+        key === "e" ||
+        key === "f" ||
+        key === "," ||
+        (key === "b" && e.shiftKey) ||
+        key === "g" ||
+        key === "h" ||
+        key === "j" ||
+        key === "u";
+      // 模态对话框打开时屏蔽全部文档/设置快捷键，避免在弹窗背后误触发或弹出浏览器原生框
+      if (dialogRef.current) {
+        if (isAppShortcut) e.preventDefault();
+        return;
+      }
+      // 设置页打开时只响应 Cmd/Ctrl+, 关闭；其余快捷键屏蔽并阻止浏览器默认行为
       if (showSettingsRef.current) {
+        if (isAppShortcut) e.preventDefault();
         if (key === ",") {
-          e.preventDefault();
           setShowSettings(false);
         }
         return;
@@ -1662,12 +1964,12 @@ export default function App() {
           setShowQuickSwitcher(true);
         }
       } else if (key === "l") {
-        if (!activeIdRef.current) return;
         e.preventDefault();
+        if (!activeIdRef.current) return;
         setShowGoToLine(true);
       } else if (key === "e") {
-        if (!activeIdRef.current) return;
         e.preventDefault();
+        if (!activeIdRef.current) return;
         toggleSource();
       } else if (key === "b" && e.shiftKey) {
         e.preventDefault();
@@ -1676,11 +1978,11 @@ export default function App() {
         e.preventDefault();
         setShowSettings((s) => !s);
       } else if (key === "f") {
+        e.preventDefault();
+        e.stopPropagation();
         if (!activeIdRef.current) return;
         // 页内查找/替换:Option 同时按 = 直接展开替换行聚焦。面板已开时由面板自己的
         // capture 监听接管(Cmd+F 只聚焦查找框),不会走到这里。
-        e.preventDefault();
-        e.stopPropagation();
         const view = editorViewRef.current;
         let q = "";
         if (view) {
@@ -1691,6 +1993,8 @@ export default function App() {
           if (s && s.length < 200) q = s;
         }
         setSearchPanel((p) => ({ open: true, replace: e.altKey, query: q || "", seq: p.seq + 1 }));
+      } else if (key === "g" || key === "h" || key === "j" || key === "u") {
+        e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -2028,9 +2332,41 @@ export default function App() {
       y: rect.bottom + 4,
       header: "contentWidth",
       items: [
-        { label: "新建窗口", kbd: mod() + "N", onClick: () => void api.newWindow() },
+        // 1. 新建
         { label: "新建文件", kbd: mod() + "T", onClick: newDoc },
-        { label: "最近文件", kbd: mod() + "P", onClick: () => setShowQuickSwitcher(true) },
+        { label: "新建窗口", kbd: mod() + "N", onClick: () => void api.newWindow() },
+        // 2. 打开
+        { label: "separator", separator: true, onClick: () => {} },
+        { label: "打开文件", kbd: mod() + "O", onClick: pickFile },
+        { label: "打开文件夹", kbd: modShift() + "O", onClick: () => void openFolder() },
+        { label: "快速打开", kbd: mod() + "P", onClick: () => setShowQuickSwitcher(true) },
+        {
+          label: "按路径打开",
+          onClick: () => {
+            setQuickSwitcherPathOnly(true);
+            setShowQuickSwitcher(true);
+          },
+        },
+        // 2. 保存与关闭
+        ...(active
+          ? ([
+              { label: "separator", separator: true, onClick: () => {} },
+              ...(isEditableDoc
+                ? ([
+                    { label: "保存", kbd: mod() + "S", onClick: saveFile },
+                    { label: "另存为", kbd: modShift() + "S", onClick: () => void saveAs() },
+                  ] as MenuItem[])
+                : []),
+              {
+                label: "关闭文档",
+                kbd: mod() + "W",
+                onClick: () => {
+                  if (activeId) void closeDoc(activeId);
+                },
+              },
+            ] as MenuItem[])
+          : []),
+        // 3. 视图与导航
         ...(isEditableDoc
           ? ([
               { label: "separator", separator: true, onClick: () => {} },
@@ -2039,20 +2375,25 @@ export default function App() {
                 kbd: mod() + "E",
                 onClick: toggleSource,
               },
-            ] as MenuItem[])
-          : []),
-        { label: "separator", separator: true, onClick: () => {} },
-        { label: "打开文件", kbd: mod() + "O", onClick: pickFile },
-        { label: "打开文件夹", kbd: modShift() + "O", onClick: () => void openFolder() },
-        {
-          label: "按路径打开",
-          onClick: () => {
-            setQuickSwitcherPathOnly(true);
-            setShowQuickSwitcher(true);
-          },
-        },
-        ...(isEditableDoc
-          ? ([
+              {
+                label: "查找替换",
+                kbd: mod() + "F",
+                onClick: () => {
+                  const view = editorViewRef.current;
+                  let q = "";
+                  if (view) {
+                    const { from, to } = view.state.selection.main;
+                    if (to > from && to - from < 200)
+                      q = view.state.sliceDoc(from, to).replace(/\n+/g, " ");
+                  }
+                  setSearchPanel((p) => ({
+                    open: true,
+                    replace: false,
+                    query: q,
+                    seq: p.seq + 1,
+                  }));
+                },
+              },
               {
                 label: "跳转到行",
                 kbd: mod() + "L",
@@ -2060,45 +2401,9 @@ export default function App() {
               },
             ] as MenuItem[])
           : []),
+        // 4. 应用设置
         { label: "separator", separator: true, onClick: () => {} },
         { label: "设置", kbd: mod() + ",", onClick: () => setShowSettings(true) },
-        ...(active
-          ? ([
-              { label: "separator", separator: true, onClick: () => {} },
-              {
-                label: "关闭文档",
-                kbd: mod() + "W",
-                onClick: () => {
-                  if (activeId) void closeDoc(activeId);
-                },
-              },
-              ...(isEditableDoc
-                ? ([
-                    { label: "保存", kbd: mod() + "S", onClick: saveFile },
-                    { label: "另存为", kbd: modShift() + "S", onClick: () => void saveAs() },
-                    {
-                      label: "查找替换",
-                      kbd: mod() + "F",
-                      onClick: () => {
-                        const view = editorViewRef.current;
-                        let q = "";
-                        if (view) {
-                          const { from, to } = view.state.selection.main;
-                          if (to > from && to - from < 200)
-                            q = view.state.sliceDoc(from, to).replace(/\n+/g, " ");
-                        }
-                        setSearchPanel((p) => ({
-                          open: true,
-                          replace: false,
-                          query: q,
-                          seq: p.seq + 1,
-                        }));
-                      },
-                    },
-                  ] as MenuItem[])
-                : []),
-            ] as MenuItem[])
-          : []),
       ],
     });
   };
@@ -2187,7 +2492,7 @@ export default function App() {
       <div className="app-body">
         {sidebarVisible && (
           <Sidebar
-            root={root}
+            root={visibleRoot}
             initialWidth={Math.max(180, settings.sidebarWidth ?? 250)}
             onWidthCommit={(w) => updateSettings({ sidebarWidth: w })}
             currentPath={currentPath}
@@ -2201,6 +2506,16 @@ export default function App() {
             askConfirm={askConfirm}
             askPrompt={askPrompt}
             onToast={showToast}
+            activeKind={active ? kind : undefined}
+            activeContent={active ? content : undefined}
+            activeWordCount={active ? wordCount : undefined}
+            folderCountMode={folderCountMode}
+            activeOutlineLine={activeOutlineLine}
+            onActiveOutlineLineChange={setActiveOutlineLine}
+            onJumpToLine={(line) => {
+              ignoreScrollFollowRef.current = performance.now() + 350;
+              jumpToLine(line);
+            }}
           />
         )}
         <div
@@ -2366,6 +2681,7 @@ export default function App() {
                     editorRef={editorViewRef}
                     showLineNumbers={lineNumbersOn}
                     tabSize={tabSize}
+                    indentWithTabs={indentWithTabs}
                     wrap={codeWrap}
                     readOnly={mode === "read"}
                     savedValue={savedValue}
@@ -2378,8 +2694,9 @@ export default function App() {
                   <div
                     className={`md-container markdown-body${resolvedTheme === "dark" ? " dark" : ""}${
                       markdownFont === "sans" ? " font-sans" : ""
-                    }${codeWrap ? " code-wrap" : ""}`}
+                    }${codeWrap ? " code-wrap" : ""}${indentGuides ? " indent-guides" : ""}`}
                     ref={mdRef}
+                    onClick={(e) => syncOutlineFromNode(e.target as Node)}
                     dangerouslySetInnerHTML={htmlObj}
                   />
                 </div>
@@ -2389,12 +2706,21 @@ export default function App() {
                   theme={resolvedTheme}
                   editorRef={editorViewRef}
                   showLineNumbers={lineNumbersOn}
+                  showIndentGuides={indentGuides}
                   tabSize={tabSize}
+                  indentWithTabs={indentWithTabs}
                   wrap={editorWrap}
                   savedValue={savedValue}
                   onChange={(v) => updateActive({ content: v, dirty: true })}
                   onPasteImage={pasteImage}
                   onSelectionChange={(n) => setEditorSelectedRef.current?.(n)}
+                  onCursorLineChange={(line) =>
+                    setActiveOutlineLine(findHeadingLineAtOrBefore(contentRef.current, line))
+                  }
+                  onScrollLineChange={(line) => {
+                    if (performance.now() < ignoreScrollFollowRef.current) return;
+                    setActiveOutlineLine(findHeadingLineAtOrBefore(contentRef.current, line));
+                  }}
                 />
               )
             ) : (
@@ -2465,7 +2791,7 @@ export default function App() {
       {showQuickSwitcher && (
         <QuickSwitcher
           recentFiles={settings.showRecentFiles !== false ? (settings.recentFiles ?? []) : []}
-          workspaceTree={root}
+          workspaceTree={visibleRoot}
           pathOnly={quickSwitcherPathOnly}
           onOpen={(path) => {
             setShowQuickSwitcher(false);
