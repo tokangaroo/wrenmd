@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { EditorView } from "@codemirror/view";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
 import { currentMonitor, getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { resolveContentWidths, type DocKind, type FileEntry, type OpenDoc, type SessionDraft, type Settings } from "./types";
+import {
+  resolveContentWidths,
+  resolveFileFilter,
+  type DocKind,
+  type FileEntry,
+  type FileFilter,
+  type OpenDoc,
+  type SessionDraft,
+  type Settings,
+} from "./types";
 import { api } from "./lib/tauri";
 import {
   renderMarkdown,
@@ -23,21 +32,44 @@ import {
   type ModeSyncAnchor,
 } from "./lib/modeSync";
 import Sidebar from "./components/Sidebar";
-import { IconDeviceFloppy, IconDots, IconEye, IconFile, IconFolder, IconLayoutSidebar, IconPencil, IconPlus, IconX } from "@tabler/icons-react";
+import {
+  IconAdjustmentsHorizontal,
+  IconDeviceFloppy,
+  IconEye,
+  IconFile,
+  IconFolder,
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarRightCollapse,
+  IconPencil,
+  IconPlus,
+  IconX,
+} from "@tabler/icons-react";
 import ContextMenu, { type MenuItem } from "./components/ContextMenu";
 import MarkdownEditor from "./components/MarkdownEditor";
 import CsvTable from "./components/CsvTable";
 import ImageView from "./components/ImageView";
 import UnsupportedView from "./components/UnsupportedView";
-import { isCsvPath, parseCsv, toTsv } from "./lib/csv";
-import { IMAGE_EXTS, isImagePath } from "./lib/fileTypes";
+import { detectCsvDelimiter, isCsvPath, parseCsv, serializeCsv, toTsv } from "./lib/csv";
+import {
+  MARKDOWN_EXTS as MD_EXTS,
+  TEXT_EXTS,
+  IMAGE_EXTS,
+  fileIcon,
+  isImagePath,
+  isSupportedFile,
+  isTextLike,
+} from "./lib/fileTypes";
+import { loadTextFile } from "./lib/textEncoding";
 import SettingsView from "./components/SettingsView";
 import WindowControls from "./components/WindowControls";
 import { ConfirmDialog, PromptDialog, SaveConfirmDialog, type SaveChoice } from "./components/Dialog";
 import QuickSwitcher from "./components/QuickSwitcher";
 import SearchPanel from "./components/SearchPanel";
 import GoToLine from "./components/GoToLine";
+import Segmented from "./components/Segmented";
 import ContentWidthPicker from "./components/ContentWidthPicker";
+import TooltipLayer from "./components/TooltipLayer";
+import { hideTip, showTip, tipProps } from "./lib/tooltip";
 import appIcon from "../src-tauri/icons/icon.png";
 import { mod, modShift, basename, dirname, samePath, isPathInDir } from "./lib/platform";
 import { languageNameForPath } from "./lib/editorLanguages";
@@ -80,19 +112,8 @@ type DialogState =
     }
   | null;
 
-const MD_EXTS = ["md", "markdown", "mdown", "mkd"];
-
 // 窗口身份：main 负责设置持久化与文档恢复；⌘N 新开的 win-N 窗口纯内存、关了即失
 const isMain = getCurrentWindow().label === "main";
-
-/** 纯文本类扩展名（打开/另存对话框过滤用）；未列出的扩展名只要能 UTF-8 解码也允许打开 */
-const TEXT_EXTS = [
-  "txt", "text", "log", "xml", "json", "json5", "jsonc", "yml", "yaml", "toml",
-  "ini", "conf", "cfg", "csv", "tsv", "js", "mjs", "cjs", "ts", "jsx", "tsx",
-  "css", "scss", "sass", "less", "html", "htm", "vue", "svelte", "astro",
-  "py", "go", "rs", "c", "h", "cpp", "cs", "java", "rb", "php", "swift",
-  "sh", "bash", "zsh", "sql", "graphql", "env", "properties", "diff", "patch",
-];
 
 function ext(path: string): string {
   const m = path.match(/\.([^.]+)$/);
@@ -166,7 +187,7 @@ function compileIgnoreMatchers(patterns: string[]): ((relPath: string, name: str
 
 function filterWorkspaceTree(
   entry: FileEntry,
-  onlyMarkdown: boolean,
+  mode: FileFilter,
   ignoreMatchers: ((relPath: string, name: string, isDir: boolean) => boolean)[],
   parentRel = ""
 ): FileEntry {
@@ -176,12 +197,13 @@ function filterWorkspaceTree(
         .filter((c) => {
           const rel = parentRel ? `${parentRel}/${c.name}` : c.name;
           if (ignoreMatchers.some((m) => m(rel, c.name, c.isDir))) return false;
-          if (onlyMarkdown && !c.isDir && !MD_EXTS.includes(ext(c.name))) return false;
-          return true;
+          if (mode === "all" || c.isDir) return true;
+          if (mode === "md") return MD_EXTS.includes(ext(c.name));
+          return isSupportedFile(c.name);
         })
         .map((c) => {
           const rel = parentRel ? `${parentRel}/${c.name}` : c.name;
-          return filterWorkspaceTree(c, onlyMarkdown, ignoreMatchers, rel);
+          return filterWorkspaceTree(c, mode, ignoreMatchers, rel);
         })
     : undefined;
   return { ...entry, children };
@@ -308,6 +330,14 @@ export default function App() {
   // Cmd+L 跳转到行
   const [showGoToLine, setShowGoToLine] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  // 标签拖动排序：被拖标签索引与当前落点索引（null 表示未在拖动）
+  const [draggingTabIndex, setDraggingTabIndex] = useState<number | null>(null);
+  const [tabDropIndex, setTabDropIndex] = useState<number | null>(null);
+  // 被拖标签跟随指针的横向位移，以及单个标签占位宽度（用于其余标签让位）
+  const [tabDragDx, setTabDragDx] = useState(0);
+  // 落定那一帧关掉过渡：重排后 layout 已换位，再补一次位移过渡会「飞回去」
+  const [tabDropSettle, setTabDropSettle] = useState(false);
+  const tabDragStepRef = useRef(180);
   const [toast, setToast] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   // dialog 只由 enqueueDialog / finishDialog 修改，ref 在这两处同步，避免渲染期回退队列状态
@@ -317,6 +347,8 @@ export default function App() {
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const mdRef = useRef<HTMLDivElement>(null);
+  // 标题栏文档名：只有被省略号截断时，悬停标题栏才弹出完整路径
+  const tbTitleRef = useRef<HTMLDivElement>(null);
   // 纯文本预览的 <pre>(页内查找在预览模式的高亮容器)
   const plainViewRef = useRef<HTMLPreElement>(null);
   // 预览/编辑模式切换时待同步定位的视口锚点
@@ -431,24 +463,25 @@ export default function App() {
   useEffect(() => {
     void getCurrentWebview().setZoom(zoomScale / 100).catch(() => {});
   }, [zoomScale]);
-  const detectAllFiles = settings.detectAllFiles ?? true;
+  const fileFilter = resolveFileFilter(settings);
   const folderCountMode = settings.folderCountMode ?? "md";
   const ignoredFiles = settings.ignoredFiles ?? [];
   const visibleRoot = useMemo(() => {
     if (!root) return root;
     const matchers = compileIgnoreMatchers(ignoredFiles);
-    if (detectAllFiles && matchers.length === 0) return root;
-    return filterWorkspaceTree(root, !detectAllFiles, matchers);
-  }, [root, detectAllFiles, ignoredFiles]);
+    if (fileFilter === "all" && matchers.length === 0) return root;
+    return filterWorkspaceTree(root, fileFilter, matchers);
+  }, [root, fileFilter, ignoredFiles]);
   const editorWrap = settings.editorWrap ?? true;
   const codeWrap = settings.codeWrap ?? settings.plainTextWrap ?? false;
   const contentWidth = settings.contentWidth ?? "normal";
   const markdownFont = settings.markdownFont ?? "mono";
   const editorLanguage = kind === "md" ? "md" : (languageNameForPath(currentPath) ?? "text");
 
-  /** csv/tsv 在阅读模式下渲染成表格；解析只在表格视图激活时做，避免编辑大文件每键重解析 */
+  /** csv/tsv 在阅读与编辑模式下默认使用表格视图，编辑模式可切换为源码视图 */
+  const [csvEditMode, setCsvEditMode] = useState<"table" | "source">("table");
   const csvToggle = kind === "text" && isCsvPath(currentPath);
-  const csvView = mode === "read" && csvToggle;
+  const csvView = csvToggle && (mode === "read" || csvEditMode === "table");
   const csvRows = useMemo(
     () => (csvView && currentPath ? parseCsv(content, ext(currentPath)) : null),
     [csvView, currentPath, content]
@@ -538,11 +571,8 @@ export default function App() {
           const [texts, otherExistence] = await Promise.all([
             Promise.all(
               textPaths.map(async (p) => {
-                try {
-                  return { path: p, text: await api.readTextFile(p) };
-                } catch {
-                  return null;
-                }
+                const loaded = await loadTextFile(p);
+                return loaded ? { path: p, text: loaded.text } : null;
               })
             ),
             Promise.all(
@@ -748,6 +778,28 @@ export default function App() {
     tab?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
   }, [activeId, docs.length]);
 
+  // 标签栏隐藏了滚动条：纵向滚轮映射成横向滚动，触控板横滑走原生行为。
+  // 标签栏只在有文档时才渲染，用回调 ref 绑定，避免首帧 ref 为空导致监听丢失。
+  const onTabsWheel = useCallback((e: WheelEvent) => {
+    const el = tabsRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    e.preventDefault();
+    el.scrollLeft += e.deltaY;
+  }, []);
+
+  const tabsWheelNode = useRef<HTMLDivElement | null>(null);
+  const setTabsNode = useCallback(
+    (el: HTMLDivElement | null) => {
+      tabsRef.current = el;
+      if (tabsWheelNode.current === el) return;
+      tabsWheelNode.current?.removeEventListener("wheel", onTabsWheel);
+      tabsWheelNode.current = el;
+      el?.addEventListener("wheel", onTabsWheel, { passive: false });
+    },
+    [onTabsWheel]
+  );
+
   const saveSettings = useCallback(
     (next: Partial<Settings>) => {
       // 用 ref 取最新值同步合并：连续调用（如拖动结束 + 尺寸变化）不会互相覆盖
@@ -887,13 +939,17 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 1800);
   }, []);
 
-  /** CSV 表格复制：序列化为 TSV，Excel / WPS / 飞书表格粘贴时自动按单元格落位 */
+  /** CSV 表格复制：单格直接复制纯文本，多格/整表序列化为 TSV，可直接粘贴到 Excel / WPS / 飞书表格 */
   const copyCsvRows = useCallback(
-    async (rows: string[][], selectedCount: number | null) => {
-      const where = "可粘贴到 Excel / WPS / 飞书表格";
+    async (rows: string[][], label: string) => {
+      const text = rows.length === 1 && rows[0].length === 1 ? rows[0][0] : toTsv(rows);
       try {
-        await navigator.clipboard.writeText(toTsv(rows));
-        showToast(selectedCount ? `已复制选中 ${selectedCount} 行，${where}` : `已复制全部 ${rows.length} 行，${where}`);
+        await navigator.clipboard.writeText(text);
+        showToast(
+          rows.length === 1 && rows[0].length === 1
+            ? `已复制「${text.slice(0, 24)}${text.length > 24 ? "…" : ""}」`
+            : `已复制${label}，可粘贴到 Excel / WPS / 飞书表格`
+        );
       } catch {
         showToast("复制失败");
       }
@@ -1018,6 +1074,15 @@ export default function App() {
     showToast("最近打开记录已清除");
   }, [askConfirm, saveSettings, showToast]);
 
+  // 单条「删除记录」：只从最近列表移除，不动磁盘文件
+  const removeRecentFile = useCallback(
+    (path: string) => {
+      const current = settingsRef.current.recentFiles ?? [];
+      saveSettings({ recentFiles: current.filter((p) => !samePath(p, path)) });
+    },
+    [saveSettings]
+  );
+
   const askPrompt = useCallback(
     (
       message: string,
@@ -1059,6 +1124,88 @@ export default function App() {
     [persistDocs, setTitle]
   );
 
+  // 标签拖动排序：用指针事件而非 HTML5 DnD——WebView2 开着系统拖放（拖文件进窗口）时
+  // HTML5 dragstart 会被拦截，指针方案两条链路互不影响
+  const moveTab = useCallback(
+    (from: number, to: number) => {
+      const list = docsRef.current;
+      if (to === from || from < 0 || to < 0 || from >= list.length || to >= list.length) return;
+      const next = [...list];
+      const [moved] = next.splice(from, 1);
+      next.splice(to, 0, moved);
+      docsRef.current = next;
+      setDocs(next);
+      persistDocs(next, activeIdRef.current);
+    },
+    [persistDocs]
+  );
+
+  const beginTabDrag = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>, index: number) => {
+      // 关闭按钮上的按压不参与拖动；只响应左键
+      if (e.button !== 0 || (e.target as HTMLElement).closest(".tab-close")) return;
+      const bar = tabsRef.current;
+      if (!bar || docsRef.current.length < 2) return;
+      const startX = e.clientX;
+      // 落点按拖动开始时的静态布局计算：让位动画会改变实际 rect，边拖边量会来回抖
+      const tabs = Array.from(bar.querySelectorAll<HTMLElement>("[data-tab-id]"));
+      const rects = tabs.map((el) => el.getBoundingClientRect());
+      const startScroll = bar.scrollLeft;
+      // 让位位移按实际标签宽度算，改样式时不用同步改代码
+      if (rects[0]) tabDragStepRef.current = rects[0].width || 180;
+      let moved = false;
+      let target = index;
+
+      const onMove = (ev: PointerEvent) => {
+        // 松手事件丢失（在窗口外松开等）时按结束处理，避免卡在拖动态
+        if (ev.buttons === 0) {
+          onUp();
+          return;
+        }
+        if (!moved) {
+          // 位移超过 5px 才进入拖动，避免影响单击切换/双击关闭
+          if (Math.abs(ev.clientX - startX) < 5) return;
+          moved = true;
+          setDraggingTabIndex(index);
+        }
+        setTabDragDx(ev.clientX - startX);
+        // 容器可能被横向滚动，换算回拖动开始时的坐标系
+        const x = ev.clientX + (bar.scrollLeft - startScroll);
+        let idx = rects.length;
+        for (let i = 0; i < rects.length; i++) {
+          if (x < rects[i].left + rects[i].width / 2) {
+            idx = i;
+            break;
+          }
+        }
+        target = idx;
+        setTabDropIndex(idx);
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        setDraggingTabIndex(null);
+        setTabDropIndex(null);
+        setTabDragDx(0);
+        if (!moved) return;
+        // 重排与清除位移在同一帧完成，这一帧禁用过渡，避免标签从旧位移处飞回
+        setTabDropSettle(true);
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => setTabDropSettle(false));
+        });
+        // 落点索引基于拖动前的数组，向右移动时扣掉自身占的一位
+        moveTab(index, target > index ? target - 1 : target);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [moveTab]
+  );
+
   // 打开单个文件 → 开 Tab（已开则切换；preview=true 时复用唯一未修改的预览标签，与 VS Code 一致）
   const openPath = useCallback(
     async (path: string, activate = true, preview = false) => {
@@ -1083,9 +1230,29 @@ export default function App() {
       const task = (async () => {
         try {
           const k = kindFromPath(path);
-          // 图片按扩展名直接展示（本身是二进制，不走文本链路）；其余二进制开占位页
-          const isBinary = k !== "image" && (await api.isLikelyBinary(path));
-          const text = isBinary ? "" : k === "image" ? "" : await api.readTextFile(path);
+          // 图片按扩展名直接展示（本身是二进制，不走文本链路）；
+          // 文本类走编码兜底（GBK/UTF-16），其余二进制开占位页
+          let isBinary = false;
+          let text = "";
+          let encoding = "UTF-8";
+          if (k !== "image") {
+            if (!isTextLike(path)) {
+              // 未知扩展名 / 已知二进制：先探 8KB，确实是文本再整体读
+              isBinary = await api.isLikelyBinary(path);
+              if (!isBinary) text = await api.readTextFile(path);
+            } else {
+              const loaded = await loadTextFile(path);
+              if (loaded) {
+                text = loaded.text;
+                encoding = loaded.encoding;
+              } else {
+                isBinary = true;
+              }
+            }
+          }
+          if (encoding !== "UTF-8") {
+            showToast(`已按 ${encoding} 解码打开，保存后将转为 UTF-8`);
+          }
           // 读盘期间若已被其他路径打开，直接复用并按需固定/激活，杜绝重复 id 标签
           const raced = docsRef.current.find((d) => samePath(d.path, path));
           if (raced) {
@@ -1599,7 +1766,8 @@ export default function App() {
         await openFolder(res.path);
         return;
       }
-      if (await api.isLikelyBinary(res.path)) {
+      // 文本类即使不是 UTF-8 也交给 openPath（有编码兜底）；其余二进制定位到文件夹
+      if (!isTextLike(res.path) && (await api.isLikelyBinary(res.path))) {
         import("@tauri-apps/plugin-opener")
           .then(({ revealItemInDir }) => revealItemInDir(res.path))
           .catch(() => showToast("无法在文件管理器中显示"));
@@ -1983,13 +2151,12 @@ export default function App() {
         const path = e.payload;
         const doc = docsRef.current.find((d) => samePath(d.path, path));
         if (!doc) return;
-        let disk: string;
-        try {
-          disk = await api.readTextFile(path);
-        } catch {
+        const loaded = await loadTextFile(path);
+        if (!loaded) {
           showToast(`「${doc.name}」已被外部删除或无法读取`);
           return;
         }
+        const disk = loaded.text;
         if (disk === doc.content) return;
         if (doc.dirty) {
           const reload = await askConfirm(
@@ -2298,6 +2465,18 @@ export default function App() {
               revealInFinder(p);
             },
           },
+          ...(kind === "image"
+            ? [
+                {
+                  label: "查看属性",
+                  onClick: () => {
+                    const p = currentPathRef.current;
+                    if (!p) return;
+                    void api.showFileProperties(p).catch((err) => showToast(String(err)));
+                  },
+                },
+              ]
+            : []),
         ],
       });
       return;
@@ -2533,7 +2712,41 @@ export default function App() {
   const outlineItemsRef = useRef<OutlineItem[]>(outlineItems);
   outlineItemsRef.current = outlineItems;
   const isCodeMirrorView =
-    mode === "edit" || (kind === "text" && !csvView);
+    (mode === "edit" && !csvView) || (kind === "text" && !csvView);
+
+  // 标题栏显示文案（文件名 + 应用名），同时用作悬停提示
+  const headerLabel = showSettings
+    ? "设置 - WrenMD"
+    : active
+    ? `${active.path ?? active.name} - WrenMD`
+    : root
+    ? `${root.path} - WrenMD`
+    : "WrenMD";
+
+  // 标签拖动落点：落在原位（自身左右边界）时不画提示线
+  const tabDropLine =
+    draggingTabIndex !== null &&
+    tabDropIndex !== null &&
+    tabDropIndex !== draggingTabIndex &&
+    tabDropIndex !== draggingTabIndex + 1
+      ? tabDropIndex
+      : null;
+
+  // 拖动时其余标签实时让位：落点在右侧则中间项左移，反之右移
+  const tabShift = (i: number) => {
+    if (draggingTabIndex === null || tabDropIndex === null) return 0;
+    const step = tabDragStepRef.current;
+    if (tabDropIndex > draggingTabIndex && i > draggingTabIndex && i < tabDropIndex) return -step;
+    if (tabDropIndex <= draggingTabIndex && i >= tabDropIndex && i < draggingTabIndex) return step;
+    return 0;
+  };
+
+  const tabStyle = (i: number): CSSProperties | undefined => {
+    if (draggingTabIndex === null) return undefined;
+    if (i === draggingTabIndex) return { transform: `translateX(${tabDragDx}px) scale(1.03)` };
+    const shift = tabShift(i);
+    return shift ? { transform: `translateX(${shift}px)` } : undefined;
+  };
 
   return (
     <div className={`app${dragOver ? " dragging" : ""}`}>
@@ -2541,6 +2754,30 @@ export default function App() {
       <div
         className="titlebar"
         data-tauri-drag-region
+        onMouseEnter={(e) => {
+          // 标题文字区域 pointer-events: none，事件目标是条本身；文字未截断则不弹
+          if (e.target !== e.currentTarget) return;
+          const title = tbTitleRef.current;
+          const rect = title?.getBoundingClientRect();
+          if (!title || !rect || title.scrollWidth <= title.clientWidth + 1) return;
+          // 垂直方向对齐整条标题栏的下边框，水平方向与标题文字左对齐
+          const bar = e.currentTarget.getBoundingClientRect();
+          // DOMRect 的取值器在原型上，展开会得到空对象，必须逐字段取
+          showTip({
+            title: headerLabel,
+            anchor: {
+              left: rect.left,
+              right: rect.right,
+              width: rect.width,
+              top: bar.top,
+              bottom: bar.bottom,
+              height: bar.height,
+            },
+            side: "bottom",
+            align: "start",
+          });
+        }}
+        onMouseLeave={hideTip}
         onDoubleClick={(e) => {
           // 双击标题栏空白处最大化/还原
           if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region")) {
@@ -2549,31 +2786,14 @@ export default function App() {
         }}
       >
         <img className="tb-app-icon" src={appIcon} alt="" draggable={false} />
-        <div
-          className="tb-title"
-          title={
-            showSettings
-              ? "设置 - WrenMD"
-              : active
-              ? `${active.path ?? active.name} - WrenMD`
-              : root
-              ? `${root.path} - WrenMD`
-              : "WrenMD"
-          }
-        >
-          {showSettings
-            ? "设置 - WrenMD"
-            : active
-            ? `${active.path ?? active.name} - WrenMD`
-            : root
-            ? `${root.path} - WrenMD`
-            : "WrenMD"}
+        <div className="tb-title" ref={tbTitleRef}>
+          {headerLabel}
         </div>
         <div className="tb-actions">
           {!showSettings && active && kind !== "image" && kind !== "binary" && (
             <button
               className="tb-toggle"
-              title={`${mode === "read" ? "编辑" : "预览"} (${mod()}E)`}
+              {...tipProps(`${mode === "read" ? "编辑" : "预览"} (${mod()}E)`, { side: "bottom", alignBox: ".titlebar" })}
               aria-label={mode === "read" ? "编辑" : "预览"}
               onClick={toggleSource}
             >
@@ -2584,15 +2804,19 @@ export default function App() {
           {!showSettings && (
             <>
               <button
-                className={`tb-icon${sidebarVisible ? " active" : ""}`}
-                title={`侧边栏 (${modShift()}B)`}
+                className="tb-icon"
+                {...tipProps(`侧边栏 (${modShift()}B)`, { side: "bottom", alignBox: ".titlebar" })}
                 aria-label="侧边栏"
                 onClick={toggleSidebar}
               >
-                <IconLayoutSidebar size={16} />
+                {sidebarVisible ? (
+                  <IconLayoutSidebarLeftCollapse size={18} stroke={1.6} />
+                ) : (
+                  <IconLayoutSidebarRightCollapse size={18} stroke={1.6} />
+                )}
               </button>
-              <button className="tb-icon" title="更多" aria-label="更多" onClick={openMoreMenu}>
-                <IconDots size={17} />
+              <button className="tb-icon" {...tipProps("更多", { side: "bottom", alignBox: ".titlebar" })} aria-label="更多" onClick={openMoreMenu}>
+                <IconAdjustmentsHorizontal size={18} stroke={1.6} />
               </button>
             </>
           )}
@@ -2622,7 +2846,7 @@ export default function App() {
             activeKind={active ? kind : undefined}
             activeContent={active ? content : undefined}
             outlineItems={outlineItems}
-            activeWordCount={active ? wordCount : undefined}
+            activeWordCount={active && (kind === "md" || kind === "text") ? wordCount : undefined}
             folderCountMode={folderCountMode}
             activeOutlineLine={activeOutlineLine}
             onActiveOutlineLineChange={setActiveOutlineLine}
@@ -2684,13 +2908,19 @@ export default function App() {
                 });
               }}
             >
-              <div className="tabbar-tabs" ref={tabsRef}>
-                {docs.map((d) => (
+              <div className="tabbar-tabs" ref={setTabsNode}>
+                {docs.map((d, i) => (
                   <div
                     key={d.id}
                     data-tab-id={d.id}
-                    className={`tab${d.id === activeId ? " active" : ""}${d.preview ? " preview" : ""}`}
-                    title={d.path ?? ""}
+                    className={`tab${d.id === activeId ? " active" : ""}${d.preview ? " preview" : ""}${
+                      draggingTabIndex === i ? " dragging" : ""
+                    }${tabDropLine === i ? " drop-before" : ""}${
+                      tabDropLine === docs.length && i === docs.length - 1 ? " drop-end" : ""
+                    }${tabDropSettle ? " no-anim" : ""}`}
+                    {...tipProps(d.path ?? "", { side: "bottom", alignBox: ".tabbar", rail: ".tabbar" })}
+                    style={tabStyle(i)}
+                    onPointerDown={(e) => beginTabDrag(e, i)}
                     onClick={() => switchDoc(d.id)}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
@@ -2747,34 +2977,32 @@ export default function App() {
                       });
                     }}
                   >
-                    {d.kind !== "image" && d.kind !== "binary" && (
-                      <IconDeviceFloppy
-                        size={13}
-                        className={`tab-save${d.dirty ? " dirty" : ""}`}
-                      />
-                    )}
+                    <IconDeviceFloppy
+                      size={15}
+                      className={`tab-save${d.dirty ? " dirty" : ""}`}
+                    />
                     <span className="tab-name">{d.name}</span>
                     <button
                       className="tab-close"
-                      title="关闭"
+                      {...tipProps("关闭", { side: "bottom", alignBox: ".tabbar", rail: ".tabbar" })}
                       onClick={(e) => {
                         e.stopPropagation();
                         void closeDoc(d.id);
                       }}
                       onDoubleClick={(e) => e.stopPropagation()}
                     >
-                      <IconX size={11} />
+                      <IconX size={12} />
                     </button>
                   </div>
                 ))}
               </div>
               <button
                 className="tab-new"
-                title={`新建文件 (${mod()}T)`}
+                {...tipProps(`新建文件 (${mod()}T)`, { side: "bottom", alignBox: ".tabbar", rail: ".tabbar" })}
                 aria-label="新建文件"
                 onClick={newDoc}
               >
-                <IconPlus size={14} />
+                <IconPlus size={15} />
               </button>
             </div>
           )}
@@ -2786,12 +3014,37 @@ export default function App() {
               ) : kind === "binary" ? (
                 <UnsupportedView path={currentPath!} onReveal={(p) => revealInFinder(p)} />
               ) : kind === "text" ? (
-                mode === "read" && csvView && csvRows ? (
-                  <CsvTable key={active.id} rows={csvRows} onCopy={(tsv, n) => void copyCsvRows(tsv, n)} />
-                ) : (
-                  <MarkdownEditor
+                csvView && csvRows ? (
+                  <CsvTable
                     key={active.id}
-                    value={content}
+                    rows={csvRows}
+                    editable={mode === "edit"}
+                    editViewMode={csvEditMode}
+                    onEditViewModeChange={setCsvEditMode}
+                    onChangeRows={(nextRows) => {
+                      const delim = detectCsvDelimiter(content, ext(currentPath!));
+                      updateActive({ content: serializeCsv(nextRows, delim), dirty: true });
+                    }}
+                    onCopy={(picked, label) => void copyCsvRows(picked, label)}
+                  />
+                ) : (
+                  <>
+                    {csvToggle && mode === "edit" && (
+                      <div className="csv-source-bar">
+                        <span>源码编辑模式（{ext(currentPath!).toUpperCase()}）</span>
+                        <Segmented<"table" | "source">
+                          value={csvEditMode}
+                          onChange={setCsvEditMode}
+                          options={[
+                            { value: "table", label: "表格" },
+                            { value: "source", label: "源码" },
+                          ]}
+                        />
+                      </div>
+                    )}
+                    <MarkdownEditor
+                      key={active.id}
+                      value={content}
                     language={editorLanguage}
                     editorRef={editorViewRef}
                     onEditorReady={handleEditorReady}
@@ -2807,6 +3060,7 @@ export default function App() {
                     onChange={(v) => updateActive({ content: v, dirty: true })}
                     onSelectionChange={(n) => setEditorSelectedRef.current?.(n)}
                   />
+                  </>
                 )
               ) : mode === "read" ? (
                 <div key={active.id} className="content-scroll" ref={contentScrollRef}>
@@ -2854,6 +3108,10 @@ export default function App() {
                 recentFiles={settings.recentFiles ?? []}
                 showRecent={settings.showRecentFiles !== false}
                 onOpenRecent={(p) => void openRecent(p)}
+                onRemoveRecent={removeRecentFile}
+                onClearRecent={() => void clearRecentFiles()}
+                onReveal={revealInFinder}
+                onToast={showToast}
               />
             )}
             {searchPanel.open && (
@@ -2877,7 +3135,8 @@ export default function App() {
                 onClose={() => setShowGoToLine(false)}
               />
             )}
-            {active && kind !== "image" && kind !== "binary" && (
+            {/* 统计栏只服务 Markdown 与普通文本；表格视图、图片、不支持格式不显示 */}
+            {active && (kind === "md" || (kind === "text" && !isCsvPath(currentPath))) && (
               <FloatingStats
                 docId={active.id}
                 mode={mode}
@@ -2925,6 +3184,8 @@ export default function App() {
       )}
 
       {showSettings && toast && <div className="toast">{toast}</div>}
+
+      <TooltipLayer />
 
       {dialog?.kind === "confirm" && (
         <ConfirmDialog
@@ -2995,6 +3256,10 @@ function WelcomeScreen({
   recentFiles = [],
   showRecent = true,
   onOpenRecent,
+  onRemoveRecent,
+  onClearRecent,
+  onReveal,
+  onToast,
 }: {
   onNewFile: () => void;
   onOpenFile: () => void;
@@ -3002,8 +3267,14 @@ function WelcomeScreen({
   recentFiles?: string[];
   showRecent?: boolean;
   onOpenRecent: (path: string) => void;
+  onRemoveRecent?: (path: string) => void;
+  onClearRecent?: () => void;
+  onReveal?: (path: string) => void;
+  onToast?: (msg: string) => void;
 }) {
   const recent = recentFiles.slice(0, 8);
+  // 最近打开的右键菜单（打开 / 删除记录）
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
   return (
     <div className="welcome" data-tauri-drag-region>
       <svg className="welcome-wing" viewBox="0 0 120 64" aria-hidden="true">
@@ -3035,16 +3306,57 @@ function WelcomeScreen({
               <button
                 key={p}
                 className="welcome-recent-item"
-                title={p}
+                {...tipProps(p)}
                 onClick={() => onOpenRecent(p)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setMenu({ x: e.clientX, y: e.clientY, path: p });
+                }}
               >
-                {ext(p) ? <IconFile size={13} /> : <IconFolder size={13} />}
+                {ext(p)
+                  ? (() => {
+                      const RecentIcon = fileIcon(basename(p));
+                      return <RecentIcon size={14} />;
+                    })()
+                  : <IconFolder size={14} style={{ color: "var(--ui-accent)" }} />}
                 <span className="welcome-recent-name">{basename(p)}</span>
                 <span className="welcome-recent-path">{p}</span>
               </button>
             ))}
           </div>
         </div>
+      )}
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={[
+            { label: "打开", onClick: () => onOpenRecent(menu.path) },
+            { label: "在资源管理器中显示", onClick: () => onReveal?.(menu.path) },
+            {
+              label: "复制文件名",
+              onClick: () => {
+                void navigator.clipboard.writeText(basename(menu.path)).then(
+                  () => onToast?.("已复制文件名"),
+                  () => onToast?.("复制失败")
+                );
+              },
+            },
+            {
+              label: "复制路径",
+              onClick: () => {
+                void navigator.clipboard.writeText(menu.path).then(
+                  () => onToast?.("已复制路径"),
+                  () => onToast?.("复制失败")
+                );
+              },
+            },
+            { label: "separator", separator: true, onClick: () => {} },
+            { label: "删除记录", onClick: () => onRemoveRecent?.(menu.path) },
+            { label: "清除记录", onClick: () => onClearRecent?.() },
+          ]}
+        />
       )}
       <div className="welcome-hint">也可拖拽任意文本文件或文件夹到窗口</div>
     </div>
@@ -3105,11 +3417,8 @@ function FloatingStats({
   }, [docId, mode, mdRef, plainViewRef]);
 
   return (
-    <div
-      className="floating-stats"
-      title={`${totalLines} 行 · 已选 ${selectedChars} 字符 · ${charCount} 字符 · ${wordCount} 字数`}
-    >
-      已选 {selectedChars} 字符 &nbsp; {charCount} 字符 &nbsp; {wordCount} 字数
+    <div className="floating-stats">
+      已选 {selectedChars} 字符 &nbsp; {totalLines} 行 &nbsp; {charCount} 字符 &nbsp; {wordCount} 字数
     </div>
   );
 }

@@ -93,6 +93,27 @@ export function parseCsv(text: string, ext: string): string[][] {
   return rows;
 }
 
+/** 嗅探文本使用的分隔符：tsv 固定为 Tab，csv 在首行里比较 , 与 ; */
+export function detectCsvDelimiter(text: string, ext: string): string {
+  if (ext === "tsv") return "\t";
+  const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const firstNl = src.indexOf("\n");
+  return detectDelimiter(src.slice(0, firstNl > 0 ? firstNl : src.length), ",");
+}
+
+/** 单元格转义：含分隔符/引号/换行时按 RFC 4180 用双引号包裹 */
+function csvEscape(v: string, delim: string): string {
+  if (v.includes(delim) || /[\n\r"]/.test(v)) {
+    return `"${v.replace(/"/g, '""')}"`;
+  }
+  return v;
+}
+
+/** 序列化为 CSV / TSV 文本 */
+export function serializeCsv(rows: string[][], delim: string): string {
+  return rows.map((r) => r.map((cell) => csvEscape(cell, delim)).join(delim)).join("\n");
+}
+
 /** 单元格转义：含 Tab/引号/换行时用引号包裹（粘贴到表格软件通常不需要，但保证不串列） */
 function tsvEscape(v: string): string {
   if (/[\t\n\r"]/.test(v)) return `"${v.replace(/"/g, '""')}"`;

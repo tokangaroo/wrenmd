@@ -1,9 +1,8 @@
-import type { TablerIcon } from "@tabler/icons-react";
-import { fileIcon } from "../lib/fileTypes";
+import { IconFile, type TablerIcon } from "@tabler/icons-react";
 
 interface Props {
   path: string;
-  /** 覆盖图标（如图片解码失败时传照片图标）；默认按扩展名显示对应的类型徽标 */
+  /** 覆盖图标（如图片解码失败时传照片图标）；默认统一使用 IconFile */
   icon?: TablerIcon;
   message?: string;
   onReveal: (path: string) => void;
@@ -17,10 +16,10 @@ export default function UnsupportedView({
   onReveal,
 }: Props) {
   const name = path.match(/[^/\\]+$/)?.[0] ?? path;
-  const TypeIcon = Icon ?? fileIcon(name);
+  const TypeIcon = Icon ?? IconFile;
   return (
     <div className="unsupported-view">
-      <TypeIcon size={40} />
+      <TypeIcon size={44} stroke={1.4} />
       <div className="uv-name">{name}</div>
       <div className="uv-text">{message}</div>
       <button className="uv-btn" onClick={() => onReveal(path)}>

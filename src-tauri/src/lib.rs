@@ -51,6 +51,11 @@ pub struct FileEntry {
     is_dir: bool,
     children: Option<Vec<FileEntry>>,
     word_count: Option<usize>,
+    /// 文件字节数（目录为 None）；字数统计不了时前端用它在侧栏显示大小
+    size: Option<u64>,
+    /// 创建 / 修改时间（Unix 毫秒），取不到为 None
+    created: Option<u64>,
+    modified: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -476,36 +481,44 @@ fn count_words_str(content: &str) -> usize {
     cjk + words
 }
 
-fn is_word_count_candidate(path: &Path) -> bool {
+/// 词数统计跳过的文件：锁文件体积大且无阅读意义（其余一律按内容判断）
+fn is_word_count_skip(path: &Path) -> bool {
     let file_name = path
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    if matches!(
+    matches!(
         file_name.as_str(),
         "package-lock.json" | "pnpm-lock.yaml" | "cargo.lock" | "yarn.lock"
-    ) {
-        return false;
-    }
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    matches!(
-        ext.as_str(),
-        "md" | "markdown" | "mdown" | "mkd" | "mdx" | "txt" | "text" | "rst" | "org" | "adoc"
-            | "tex" | "json" | "jsonc" | "yaml" | "yml" | "toml" | "xml" | "html" | "htm"
-            | "css" | "scss" | "less" | "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "vue"
-            | "svelte" | "py" | "rs" | "go" | "java" | "kt" | "c" | "h" | "cpp" | "hpp"
-            | "cc" | "cs" | "swift" | "rb" | "php" | "sh" | "bash" | "zsh" | "ps1" | "bat"
-            | "sql" | "csv" | "tsv" | "ini" | "conf" | "cfg" | "env" | "log"
     )
 }
 
+/// 按 UTF-8 → UTF-16（看 BOM）→ GB18030 依次解码；含 NUL 或解码失败返回 None
+fn decode_text_lenient(bytes: &[u8]) -> Option<String> {
+    if bytes.iter().take(8192).any(|&b| b == 0) {
+        return None;
+    }
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Some(String::from(text.trim_start_matches('\u{feff}')));
+    }
+    // Excel 导出的中文 CSV、老 txt 常见 GBK，用 GB18030 超集兜底
+    let (encoding, skip) = if bytes.starts_with(&[0xff, 0xfe]) {
+        (encoding_rs::UTF_16LE, 2)
+    } else if bytes.starts_with(&[0xfe, 0xff]) {
+        (encoding_rs::UTF_16BE, 2)
+    } else {
+        (encoding_rs::GB18030, 0)
+    };
+    let (text, _, had_errors) = encoding.decode(&bytes[skip..]);
+    if had_errors {
+        return None;
+    }
+    Some(text.into_owned())
+}
+
 fn file_word_count(path: &Path) -> Option<usize> {
-    if !is_word_count_candidate(path) {
+    if is_word_count_skip(path) {
         return None;
     }
     let meta = fs::metadata(path).ok()?;
@@ -513,11 +526,15 @@ fn file_word_count(path: &Path) -> Option<usize> {
         return None;
     }
     let bytes = fs::read(path).ok()?;
-    if bytes.iter().take(8192).any(|&b| b == 0) {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&bytes);
+    let text = decode_text_lenient(&bytes)?;
     Some(count_words_str(&text))
+}
+
+/// SystemTime → Unix 毫秒（早于 1970 或取不到时返回 None）
+fn system_time_millis(t: std::time::SystemTime) -> Option<u64> {
+    t.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_millis() as u64)
 }
 
 fn scan_dir(dir: &Path) -> Vec<FileEntry> {
@@ -530,17 +547,28 @@ fn scan_dir(dir: &Path) -> Vec<FileEntry> {
                 continue;
             }
             let path = item.path();
-            let (children, word_count) = if is_dir {
-                (Some(scan_dir(&path)), None)
+            let (children, word_count, size) = if is_dir {
+                (Some(scan_dir(&path)), None, None)
             } else {
-                (None, file_word_count(&path))
+                let size = item.metadata().ok().map(|m| m.len());
+                (None, file_word_count(&path), size)
             };
+            let meta = item.metadata().ok();
             entries.push(FileEntry {
                 name,
                 path: path.to_string_lossy().to_string(),
                 is_dir,
                 children,
                 word_count,
+                size,
+                created: meta
+                    .as_ref()
+                    .and_then(|m| m.created().ok())
+                    .and_then(system_time_millis),
+                modified: meta
+                    .as_ref()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(system_time_millis),
             });
         }
     }
@@ -567,6 +595,9 @@ fn do_open_directory(path: &str) -> Result<FileEntry, String> {
         is_dir: true,
         children: Some(scan_dir(&p)),
         word_count: None,
+        size: None,
+        created: None,
+        modified: None,
     })
 }
 
@@ -587,6 +618,53 @@ fn read_text_file_impl(path: &Path) -> Result<String, String> {
     Ok(text.trim_start_matches('\u{feff}').to_string())
 }
 
+/// 打开系统「属性」面板（Windows 上等价于资源管理器右键 → 属性）
+#[tauri::command]
+fn show_file_properties(path: String) -> Result<(), String> {
+    logged_result!(
+        "file.properties",
+        Some(path.as_str()),
+        serde_json::json!({}),
+        open_file_properties(&path)
+    )
+}
+
+#[cfg(windows)]
+fn open_file_properties(path: &str) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_SHOW};
+
+    let file: Vec<u16> = std::ffi::OsStr::new(path)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let verb: Vec<u16> = "properties".encode_utf16().chain(std::iter::once(0)).collect();
+
+    // SEE_MASK_INVOKEIDLIST + 前台窗口作为宿主：属性面板才会挂在本窗口前，而不是跑到后面
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_INVOKEIDLIST;
+    info.hwnd = unsafe { GetForegroundWindow() };
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.nShow = SW_SHOW;
+
+    if unsafe { ShellExecuteExW(&mut info) } != 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "无法打开文件属性：{}",
+            std::io::Error::last_os_error()
+        ))
+    }
+}
+
+#[cfg(not(windows))]
+fn open_file_properties(_path: &str) -> Result<(), String> {
+    Err("当前系统不支持查看文件属性".to_string())
+}
+
 #[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
     logged_result!("file.read", Some(path.as_str()), serde_json::json!({}), read_text_file_impl(Path::new(&path)))
@@ -602,6 +680,26 @@ fn read_text_files(paths: Vec<String>) -> Result<Vec<FileContent>, String> {
         }
     }
     Ok(out)
+}
+
+/// 原样返回文件字节（base64）：前端在 UTF-8 失败时兜底解码 GBK / UTF-16 文本
+#[tauri::command]
+fn read_file_base64(path: String) -> Result<String, String> {
+    logged_result!(
+        "file.read.raw",
+        Some(path.as_str()),
+        serde_json::json!({}),
+        (|| -> Result<String, String> {
+            let p = Path::new(&path);
+            // 兜底只服务文本，大文件直接拒绝，避免整份读进内存
+            if fs::metadata(p).map_err(|e| e.to_string())?.len() > 8 * 1024 * 1024 {
+                return Err("文件过大，无法按文本解码".to_string());
+            }
+            fs::read(p)
+                .map(|bytes| general_purpose::STANDARD.encode(bytes))
+                .map_err(|e| e.to_string())
+        })()
+    )
 }
 
 #[tauri::command]
@@ -1295,14 +1393,243 @@ fn search_workspace_content(root: String, query: String) -> Vec<ContentHit> {
     logged_value!("search.workspace_content", Some(root.as_str()), serde_json::json!({ "query": query }), do_search_workspace_content(&root, &query, 8))
 }
 
+/// Windows 11 贴靠布局：WebView2 的内容窗口会吞掉命中测试（且属于浏览器进程，无法子类化），
+/// 所以在最大化按钮上盖一个几乎全透明的原生子窗口作为「输入汇」，由它回答 HTMAXBUTTON。
+/// 这样悬停时系统会弹出原生贴靠布局浮层，点击也由它转成最大化/还原（与 Windows Terminal 同做法）。
+#[cfg(windows)]
+mod snap {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::{Mutex, OnceLock};
+    use tauri::{AppHandle, Emitter};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, IsZoomed, RegisterClassW, SetLayeredWindowAttributes,
+        SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, HTMAXBUTTON, HWND_TOP, LWA_ALPHA,
+        SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_SHOWWINDOW, WM_NCLBUTTONDBLCLK,
+        WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_NCMOUSELEAVE,
+        WNDCLASSW, WS_CHILD, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_VISIBLE,
+    };
+
+    static SINK: AtomicIsize = AtomicIsize::new(0);
+    static PARENT: AtomicIsize = AtomicIsize::new(0);
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+    /// (悬停, 按下)：页面在汇子窗口下方收不到鼠标，状态通过事件回传用于绘制反馈
+    static STATE: Mutex<(bool, bool)> = Mutex::new((false, false));
+
+    #[derive(Clone, serde::Serialize)]
+    struct ButtonState {
+        hover: bool,
+        pressed: bool,
+    }
+
+    fn emit_state(hover: bool, pressed: bool) {
+        let Some(app) = APP.get() else { return };
+        if let Ok(mut guard) = STATE.lock() {
+            if *guard == (hover, pressed) {
+                return;
+            }
+            *guard = (hover, pressed);
+        }
+        let _ = app.emit("win-max-button", ButtonState { hover, pressed });
+    }
+
+    unsafe extern "system" fn sink_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        match msg {
+            WM_NCHITTEST => HTMAXBUTTON as LRESULT,
+            WM_NCMOUSEMOVE => {
+                // 非客户区不会自动发 leave，需要主动申请
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE | TME_NONCLIENT,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                TrackMouseEvent(&mut track);
+                let pressed = STATE.try_lock().map(|g| g.1).unwrap_or(false);
+                emit_state(true, pressed);
+                0
+            }
+            WM_NCMOUSELEAVE => {
+                emit_state(false, false);
+                0
+            }
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+                emit_state(true, true);
+                0
+            }
+            WM_NCLBUTTONUP => {
+                let parent = PARENT.load(Ordering::Relaxed) as HWND;
+                if !parent.is_null() {
+                    let cmd = if IsZoomed(parent) != 0 { SW_RESTORE } else { SW_MAXIMIZE };
+                    ShowWindow(parent, cmd);
+                }
+                emit_state(true, false);
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+
+    pub fn install(app: &AppHandle, raw_hwnd: isize) {
+        if raw_hwnd == 0 || SINK.load(Ordering::Relaxed) != 0 {
+            return;
+        }
+        let _ = APP.set(app.clone());
+        unsafe {
+            let hinst = GetModuleHandleW(std::ptr::null());
+            let class: Vec<u16> = "WrenMDMaxButtonSink\0".encode_utf16().collect();
+            let wc = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(sink_proc),
+                hInstance: hinst,
+                lpszClassName: class.as_ptr(),
+                ..std::mem::zeroed()
+            };
+            RegisterClassW(&wc);
+            let sink = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                1,
+                1,
+                raw_hwnd as HWND,
+                std::ptr::null_mut(),
+                hinst,
+                std::ptr::null(),
+            );
+            if sink.is_null() {
+                crate::logger::log_value(
+                    "snap.install",
+                    None,
+                    serde_json::json!({}),
+                    &"create_failed",
+                    0,
+                );
+                return;
+            }
+            // alpha = 1：视觉上不可见，但仍参与命中测试（置 0 也能命中，取 1 更保险）
+            SetLayeredWindowAttributes(sink, 0, 1, LWA_ALPHA);
+            // WebView2 会把自己提到最上层，创建后立即置顶保证盖在页面之上
+            SetWindowPos(sink, HWND_TOP, 0, 0, 1, 1, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SINK.store(sink as isize, Ordering::Relaxed);
+            PARENT.store(raw_hwnd, Ordering::Relaxed);
+            crate::logger::log_value(
+                "snap.install",
+                None,
+                serde_json::json!({}),
+                &format!("ok sink={sink:?}"),
+                0,
+            );
+        }
+    }
+
+    pub fn parent() -> isize {
+        PARENT.load(Ordering::Relaxed)
+    }
+
+    /// 更新汇子窗口位置（客户区物理像素）；None 表示移出可视区域
+    pub fn set_rect(rect: Option<[f64; 4]>) {
+        let sink = SINK.load(Ordering::Relaxed) as HWND;
+        if sink.is_null() {
+            return;
+        }
+        unsafe {
+            match rect {
+                Some(r) => SetWindowPos(
+                    sink,
+                    HWND_TOP,
+                    r[0] as i32,
+                    r[1] as i32,
+                    (r[2] - r[0]).max(1.0) as i32,
+                    (r[3] - r[1]).max(1.0) as i32,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                ),
+                None => SetWindowPos(sink, HWND_TOP, -200, -200, 1, 1, SWP_NOACTIVATE),
+            };
+        }
+    }
+}
+
+/// 前端上报最大化按钮的矩形（CSS 像素 + 视口尺寸），换算成客户区物理像素交给窗口过程
+#[cfg(windows)]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MaxButtonRect {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    viewport_width: f64,
+    viewport_height: f64,
+}
+
+#[tauri::command]
+fn set_max_button_rect(rect: Option<MaxButtonRect>) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{HWND, RECT};
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+        let hwnd = snap::parent();
+
+        let Some(rect) = rect else {
+            snap::set_rect(None);
+            return Ok(());
+        };
+        if rect.viewport_width <= 0.0 || rect.viewport_height <= 0.0 {
+            return Ok(());
+        }
+        let mut client: RECT = unsafe { std::mem::zeroed() };
+        if unsafe { GetClientRect(hwnd as HWND, &mut client) } == 0 {
+            return Ok(());
+        }
+        let cw = (client.right - client.left) as f64;
+        let ch = (client.bottom - client.top) as f64;
+        if cw <= 0.0 || ch <= 0.0 {
+            return Ok(());
+        }
+        // 视口与客户区按比例换算，自动兼容缩放比例与高 DPI
+        let sx = cw / rect.viewport_width;
+        let sy = ch / rect.viewport_height;
+        snap::set_rect(Some([
+            rect.left * sx,
+            rect.top * sy,
+            rect.right * sx,
+            rect.bottom * sy,
+        ]));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = rect;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .setup(|_app| {
+        .setup(|app| {
             migrate_legacy_data();
             logger::log_app_start(cfg!(debug_assertions), 0);
+            // 自绘标题栏：挂上窗口过程，让最大化按钮拥有系统贴靠布局
+            #[cfg(windows)]
+            {
+                use tauri::Manager;
+                if let Some(win) = app.get_webview_window("main") {
+                    if let Ok(hwnd) = win.hwnd() {
+                        snap::install(app.handle(), hwnd.0 as isize);
+                    }
+                }
+            }
             Ok(())
         });
 
@@ -1323,6 +1650,9 @@ pub fn run() {
             open_directory,
             read_text_file,
             read_text_files,
+            read_file_base64,
+            show_file_properties,
+            set_max_button_rect,
             write_text_file,
             create_text_file,
             create_directory,

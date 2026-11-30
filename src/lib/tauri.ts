@@ -10,6 +10,8 @@ export const api = {
   openDirectory: (path: string) => invoke<FileEntry>("open_directory", { path }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
   readTextFiles: (paths: string[]) => invoke<FileContent[]>("read_text_files", { paths }),
+  // 原始字节（base64）：非 UTF-8 文本（GBK / UTF-16）兜底解码用
+  readFileBase64: (path: string) => invoke<string>("read_file_base64", { path }),
   writeTextFile: (path: string, content: string) =>
     invoke<void>("write_text_file", { path, content }),
   createTextFile: (parent: string, name: string, ext?: string) =>
@@ -32,6 +34,19 @@ export const api = {
     invoke<void>("write_binary_file", { path, dataBase64 }),
   copyFile: (src: string, dst: string) =>
     invoke<void>("copy_file", { src, dst }),
+  // 打开系统文件属性面板（Windows 资源管理器「属性」）
+  showFileProperties: (path: string) => invoke<void>("show_file_properties", { path }),
+  // 上报自绘最大化按钮矩形，供系统贴靠布局命中（Windows）
+  setMaxButtonRect: (
+    rect: {
+      left: number;
+      top: number;
+      right: number;
+      bottom: number;
+      viewportWidth: number;
+      viewportHeight: number;
+    } | null
+  ) => invoke<void>("set_max_button_rect", { rect }),
   listImages: () => invoke<ImageRecord[]>("list_images"),
   deleteImage: (id: string) => invoke<void>("delete_image", { id }),
   uploadImageToS3: (

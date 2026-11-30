@@ -4,6 +4,7 @@ import { api } from "../lib/tauri";
 import { fileIcon } from "../lib/fileTypes";
 import { IconFolder, IconSearch, IconX } from "@tabler/icons-react";
 import type { ContentHit, FileEntry, PathResolution } from "../types";
+import { tipProps } from "../lib/tooltip";
 
 interface Props {
   recentFiles: string[];
@@ -44,23 +45,23 @@ export function scorePath(path: string, q: string): number {
 }
 
 /** 在内存工作区树里按评分搜索；同分浅层优先，再按字母序。上限 8 条。 */
-function searchTree(tree: FileEntry | null, q: string): string[] {
+function searchTree(tree: FileEntry | null, q: string): { path: string; isDir: boolean }[] {
   if (!tree || !q) return [];
-  const hits: { path: string; score: number; depth: number }[] = [];
+  const hits: { path: string; isDir: boolean; score: number; depth: number }[] = [];
   const walk = (node: FileEntry, depth: number) => {
     const s = scorePath(node.path, q);
-    if (s > 0) hits.push({ path: node.path, score: s, depth });
+    if (s > 0) hits.push({ path: node.path, isDir: node.isDir, score: s, depth });
     for (const c of node.children ?? []) walk(c, depth + 1);
   };
   walk(tree, 0);
   hits.sort((a, b) => b.score - a.score || a.depth - b.depth || a.path.localeCompare(b.path));
-  return hits.slice(0, 8).map((h) => h.path);
+  return hits.slice(0, 8).map((h) => ({ path: h.path, isDir: h.isDir }));
 }
 
 type Row =
   | { type: "header"; label: string }
   | { type: "path"; input: string; resolution: PathResolution }
-  | { type: "file"; path: string }
+  | { type: "file"; path: string; isDir?: boolean }
   | { type: "content"; hit: ContentHit };
 
 export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = false, onOpen, onClose }: Props) {
@@ -127,16 +128,16 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
       seen.add(resolution.path);
     }
     if (pathOnly) return out;
-    const addSection = (label: string, paths: string[]) => {
-      const fresh = paths.filter((p) => !seen.has(p));
+    const addSection = (label: string, entries: { path: string; isDir?: boolean }[]) => {
+      const fresh = entries.filter((e) => !seen.has(e.path));
       if (fresh.length === 0) return;
       out.push({ type: "header", label });
-      for (const p of fresh) {
-        seen.add(p);
-        out.push({ type: "file", path: p });
+      for (const e of fresh) {
+        seen.add(e.path);
+        out.push({ type: "file", path: e.path, isDir: e.isDir });
       }
     };
-    addSection("最近", recentMatches);
+    addSection("最近", recentMatches.map((p) => ({ path: p })));
     addSection("工作区", workspaceMatches);
     // 工作区内容命中：本地 grep，文件名节已出现过的文件跳过
     const contentFresh = remote.workspaceContent
@@ -220,7 +221,7 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
             <button
               type="button"
               className="quick-switcher-clear"
-              title="清空"
+              {...tipProps("清空")}
               aria-label="清空"
               onClick={() => {
                 setQuery("");
@@ -267,12 +268,15 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
             }
             const isPathRow = row.type === "path";
             const path = isPathRow ? row.resolution.path : row.path;
-            const isDir = isPathRow && row.resolution.isDir;
             const missing = isPathRow && !row.resolution.exists;
             const index = items.indexOf(row);
-            const FileIcon = isDir || (!isPathRow && !/\.[^.]+$/.test(path))
-              ? IconFolder
-              : fileIcon(basename(path));
+            // 目录判定：路径行看解析结果，工作区命中用文件树标记；最近文件无标记时回退到「是否带扩展名」
+            const isFolder = isPathRow
+              ? row.resolution.isDir
+              : row.type === "file"
+                ? (row.isDir ?? !/\.[^.]+$/.test(path))
+                : false;
+            const FileIcon = isFolder ? IconFolder : fileIcon(basename(path));
             return (
               <button
                 key={path}
@@ -281,7 +285,11 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
                 onClick={() => choose(index)}
                 onMouseEnter={() => setSelected(index)}
               >
-                <FileIcon size={14} />
+                <FileIcon
+                  size={15}
+                  stroke={1.75}
+                  style={isFolder ? { color: "var(--ui-accent)" } : undefined}
+                />
                 <span className="quick-switcher-name">
                   {isPathRow && !row.resolution.exists ? row.input : basename(path)}
                 </span>

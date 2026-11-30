@@ -1,10 +1,92 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DocKind, FileEntry } from "../types";
 import { api } from "../lib/tauri";
-import { fileIcon } from "../lib/fileTypes";
+import { fileIcon, isImagePath, isSupportedFile } from "../lib/fileTypes";
+import { isCsvPath } from "../lib/csv";
+import { hideTip, showTip, tipProps } from "../lib/tooltip";
 import { extractMarkdownOutline, type OutlineItem } from "../lib/markdown";
 import ContextMenu from "./ContextMenu";
-import { IconArrowDown, IconArrowUp, IconChevronRight, IconFoldDown, IconFoldUp, IconFolder, IconRefresh, IconSearch, IconX } from "@tabler/icons-react";
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconChevronRight,
+  IconFolder,
+  IconFolderFilled,
+  IconFolderOpen,
+  IconFolderPlus,
+  IconH1,
+  IconH2,
+  IconH3,
+  IconH4,
+  IconH5,
+  IconH6,
+  IconLayoutBottombarExpand,
+  IconLayoutNavbarExpand,
+  IconRefresh,
+  IconSearch,
+  IconX,
+} from "@tabler/icons-react";
+
+const HEADING_ICONS = [IconH1, IconH2, IconH3, IconH4, IconH5, IconH6] as const;
+
+/** 文件大小：统一按 KB 取整 */
+function formatFileSize(bytes: number): string {
+  return `${Math.max(1, Math.round(bytes / 1024))}kb`;
+}
+
+/** 底栏提示：向上弹、对齐整条底栏上边框，并把气泡限制在侧栏内（左右各 8px） */
+const headerTip = (text: string) =>
+  tipProps(text, { side: "top", alignBox: ".sidebar-header", rail: ".sidebar" });
+
+/** 行内名称是否被省略号截断（大纲行与文件行共用同一判据） */
+function isNameTruncated(el: HTMLElement): boolean {
+  const name = el.querySelector<HTMLElement>(".name");
+  return name ? name.scrollWidth > name.clientWidth + 1 : false;
+}
+
+/** 行级提示：仅当行内文字被省略号截断时才显示（文字完整可见时不弹，避免重复内容） */
+function tipRow(el: HTMLElement, text: string) {
+  if (!isNameTruncated(el)) return;
+  const rect = el.getBoundingClientRect();
+  const side = el.closest(".sidebar")?.getBoundingClientRect();
+  showTip({
+    title: text,
+    side: "right",
+    anchor: {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      right: side ? side.right : rect.right,
+      bottom: rect.bottom,
+    },
+  });
+}
+
+/** 时间格式：2026年03月04日 06时09分 */
+function formatStamp(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}年${pad(d.getMonth() + 1)}月${pad(d.getDate())}日 ${pad(d.getHours())}时${pad(d.getMinutes())}分`;
+}
+
+/** 递归统计目录下的文件数与子目录数（树已按显示范围过滤，统计结果与列表一致） */
+function countTree(entry: FileEntry): { files: number; dirs: number } {
+  let files = 0;
+  let dirs = 0;
+  const walk = (node: FileEntry) => {
+    for (const child of node.children ?? []) {
+      if (child.isDir) {
+        dirs += 1;
+        walk(child);
+      } else {
+        files += 1;
+      }
+    }
+  };
+  walk(entry);
+  return { files, dirs };
+}
 
 interface SidebarProps {
   root: FileEntry | null;
@@ -301,6 +383,33 @@ export default function Sidebar({
     setExpandedPaths(allDirs);
     setAllExpanded(true);
   };
+
+  /** 树节点提示：文件夹显示数量统计，文件显示创建/修改时间 */
+  const hoverEntry = (entry: FileEntry, el: HTMLElement) => {
+    const row = el.getBoundingClientRect();
+    const side = el.closest(".sidebar")?.getBoundingClientRect();
+    // 右边界取侧边栏外沿：提示层始终贴侧栏 8px，不受树的内边距影响
+    const anchor = {
+      left: row.left,
+      top: row.top,
+      width: row.width,
+      height: row.height,
+      right: side ? side.right : row.right,
+      bottom: row.bottom,
+    };
+    if (!entry.isDir) {
+      // 文件名被省略号截断时才补一行名称，否则只显示时间
+      const truncated = isNameTruncated(el);
+      const lines: string[] = [];
+      if (entry.created) lines.push(`创建于 ${formatStamp(entry.created)}`);
+      if (entry.modified) lines.push(`修改于 ${formatStamp(entry.modified)}`);
+      if (lines.length === 0 && !truncated) return;
+      showTip({ title: truncated ? entry.name : undefined, lines, anchor, side: "right" });
+      return;
+    }
+    const { files, dirs } = countTree(entry);
+    showTip({ title: entry.name, lines: [`${files} 个文件 · ${dirs} 个文件夹`], anchor, side: "right" });
+  };
   // 只在「设置异步加载完成」时应用一次初始宽度；用户已开始拖动则不再覆盖
   const appliedWidthRef = useRef(false);
 
@@ -479,7 +588,7 @@ export default function Sidebar({
       </div>
 
       <div className="sidebar-search">
-        <IconSearch size={13} className="sidebar-search-icon" />
+        <IconSearch size={14} className="sidebar-search-icon" />
         <input
           type="text"
           className="sidebar-search-input"
@@ -500,7 +609,7 @@ export default function Sidebar({
             aria-label="清空搜索"
             onClick={() => setSearchQuery("")}
           >
-            <IconX size={11} />
+            <IconX size={12} />
           </button>
         )}
       </div>
@@ -518,6 +627,7 @@ export default function Sidebar({
             {displayRoot ? (
               <TreeNode
                 entry={displayRoot}
+                isRoot
                 currentPath={currentPath}
                 onOpenFile={onOpenFile}
                 onContextMenu={handleContextMenu}
@@ -529,6 +639,7 @@ export default function Sidebar({
                 folderCountMode={folderCountMode}
                 folderCountMap={folderCountMap}
                 activeWordCount={activeWordCount}
+                onHoverEntry={hoverEntry}
               />
             ) : (
               <div className="tree-empty">
@@ -538,32 +649,57 @@ export default function Sidebar({
           </div>
 
           <div className="sidebar-header">
-            <span className="title" title={root?.path ?? ""}>
-              {root ? root.name : "未打开文件夹"}
+            <span className="title">
+              {root ? (
+                <span
+                  className="title-link"
+                  onClick={() => onReveal(root.path)}
+                  {...headerTip("在资源管理器中显示")}
+                >
+                  {root.name}
+                </span>
+              ) : (
+                "未打开文件夹"
+              )}
             </span>
-            <button className="icon-btn" title="打开文件夹" aria-label="打开文件夹" onClick={onOpenDir}>
-              <IconFolder size={15} />
+            <button
+              className="icon-btn"
+              aria-label="打开文件夹"
+              onClick={onOpenDir}
+              {...headerTip("打开文件夹")}
+            >
+              <IconFolderPlus size={16} stroke={1.8} />
             </button>
             <button
               className="icon-btn"
-              title={allExpanded ? "全部折叠" : "全部展开"}
               aria-label={allExpanded ? "全部折叠" : "全部展开"}
               onClick={toggleExpandAll}
               disabled={!root}
+              {...headerTip(allExpanded ? "全部折叠" : "全部展开")}
             >
-              {allExpanded ? <IconFoldDown size={15} /> : <IconFoldUp size={15} />}
-            </button>
-            <button className="icon-btn" title="刷新" aria-label="刷新" onClick={onRefresh} disabled={!root}>
-              <IconRefresh size={15} />
+              {allExpanded ? (
+                <IconLayoutBottombarExpand size={16} stroke={1.8} />
+              ) : (
+                <IconLayoutNavbarExpand size={16} stroke={1.8} />
+              )}
             </button>
             <button
               className="icon-btn"
-              title="关闭文件夹"
+              aria-label="刷新"
+              onClick={onRefresh}
+              disabled={!root}
+              {...headerTip("刷新")}
+            >
+              <IconRefresh size={15} stroke={1.8} />
+            </button>
+            <button
+              className="icon-btn"
               aria-label="关闭文件夹"
               onClick={onCloseDir}
               disabled={!root}
+              {...headerTip("关闭文件夹")}
             >
-              <IconX size={15} />
+              <IconX size={16} stroke={1.8} />
             </button>
           </div>
         </>
@@ -596,33 +732,38 @@ export default function Sidebar({
           </div>
 
           <div className="sidebar-header">
-            <span className="title" title={currentPath ?? activeName ?? ""}>
-              {activeName ?? "未打开文件"}
+            <span className="title">
+              <span className="title-text" {...headerTip(currentPath ?? "")}>
+                {activeName ?? "未打开文件"}
+              </span>
             </span>
             <button
               className="icon-btn"
-              title={outlineCollapsedAny ? "全部展开" : "全部折叠"}
               aria-label={outlineCollapsedAny ? "全部展开" : "全部折叠"}
               onClick={toggleExpandAllOutline}
               disabled={collapsibleOutlineLines.length === 0}
+              {...headerTip(outlineCollapsedAny ? "全部展开" : "全部折叠")}
             >
-              {outlineCollapsedAny ? <IconFoldUp size={15} /> : <IconFoldDown size={15} />}
+              {outlineCollapsedAny ? (
+                <IconLayoutNavbarExpand size={16} stroke={1.8} />
+              ) : (
+                <IconLayoutBottombarExpand size={16} stroke={1.8} />
+              )}
             </button>
             <button
               className="icon-btn"
-              title="回到顶部"
               aria-label="回到顶部"
               onClick={() => {
                 outlineRef.current?.scrollTo({ top: 0, behavior: "smooth" });
                 onScrollEdge?.("top");
               }}
               disabled={!activeName}
+              {...headerTip("回到顶部")}
             >
-              <IconArrowUp size={15} />
+              <IconArrowUp size={15} stroke={1.8} />
             </button>
             <button
               className="icon-btn"
-              title="回到底部"
               aria-label="回到底部"
               onClick={() => {
                 const el = outlineRef.current;
@@ -630,8 +771,9 @@ export default function Sidebar({
                 onScrollEdge?.("bottom");
               }}
               disabled={!activeName}
+              {...headerTip("回到底部")}
             >
-              <IconArrowDown size={15} />
+              <IconArrowDown size={15} stroke={1.8} />
             </button>
           </div>
         </>
@@ -639,7 +781,6 @@ export default function Sidebar({
 
       <div
         className="sidebar-resizer"
-        title="拖动调整侧边栏宽度"
         onPointerDown={startResize}
         onPointerMove={moveResize}
         onPointerUp={endResize}
@@ -686,8 +827,9 @@ function OutlineTreeNode({
       <div
         className={`tree-node${activeLine === node.line ? " active" : ""}`}
         style={{ paddingLeft: 6 }}
-        title={node.text}
         onClick={() => onSelect(node.line)}
+        onMouseEnter={(e) => tipRow(e.currentTarget, node.text)}
+        onMouseLeave={hideTip}
       >
         <span
           className={`arrow${hasChildren ? "" : " placeholder"}${open ? " open" : ""}`}
@@ -697,10 +839,16 @@ function OutlineTreeNode({
             onToggle(node.line);
           }}
         >
-          <IconChevronRight size={12} />
+          <IconChevronRight size={13} stroke={1.8} />
         </span>
         <span className="name">{node.text}</span>
-        <span className="tree-stat">H{node.level}</span>
+        <span className="tree-stat outline-h-icon">
+          {(() => {
+            // 选中的标题层级加粗 + 强调色（强调色见 .tree-node.active .outline-h-icon）
+            const HIcon = HEADING_ICONS[Math.min(5, Math.max(0, node.level - 1))];
+            return <HIcon size={14} stroke={activeLine === node.line ? 2.4 : 1.8} />;
+          })()}
+        </span>
       </div>
       {hasChildren && open && (
         <div className="tree-children">
@@ -722,6 +870,7 @@ function OutlineTreeNode({
 
 interface TreeNodeProps {
   entry: FileEntry;
+  isRoot?: boolean;
   currentPath: string | null;
   onOpenFile: (path: string, preview?: boolean) => void;
   onContextMenu: (e: React.MouseEvent, entry: FileEntry) => void;
@@ -733,10 +882,12 @@ interface TreeNodeProps {
   folderCountMode: "md" | "all";
   folderCountMap: Map<string, number>;
   activeWordCount?: number;
+  onHoverEntry: (entry: FileEntry, el: HTMLElement) => void;
 }
 
 function TreeNode({
   entry,
+  isRoot = false,
   currentPath,
   onOpenFile,
   onContextMenu,
@@ -748,6 +899,7 @@ function TreeNode({
   folderCountMode,
   folderCountMap,
   activeWordCount,
+  onHoverEntry,
 }: TreeNodeProps) {
   const isDir = entry.isDir;
   const open = isDir && expandedPaths.has(entry.path);
@@ -766,18 +918,29 @@ function TreeNode({
   return (
     <div>
       <div
-        className={`tree-node${isActive ? " active" : ""}${isDir ? " dir" : ""}`}
+        className={`tree-node${isActive ? " active" : ""}${isDir ? " dir" : ""}${isRoot ? " root" : ""}`}
         style={{ paddingLeft: 6 }}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         onContextMenu={(e) => onContextMenu(e, entry)}
-        title={entry.path}
+        onMouseEnter={(e) => onHoverEntry(entry, e.currentTarget)}
+        onMouseLeave={hideTip}
       >
         <span className={`arrow${isDir ? "" : " placeholder"}${open ? " open" : ""}`}>
-          <IconChevronRight size={12} />
+          <IconChevronRight size={13} stroke={1.8} />
         </span>
         <span className="icon">
-          {isDir ? <IconFolder size={14} /> : (() => { const F = fileIcon(entry.name); return <F size={14} />; })()}
+          {isDir
+            ? isRoot
+              ? <IconFolderFilled size={15} />
+              : open
+                ? <IconFolderOpen size={15} stroke={1.8} />
+                : <IconFolder size={15} stroke={1.8} />
+            : (() => {
+                // 选中态加粗（强调色由 .tree-node.active .icon 提供）
+                const F = fileIcon(entry.name);
+                return <F size={15} stroke={isActive ? 2.3 : 1.75} />;
+              })()}
         </span>
         {isRenaming ? (
           <input
@@ -814,10 +977,19 @@ function TreeNode({
               })()
             ) : (
               (() => {
-                const wc = (isActive && activeWordCount !== undefined ? activeWordCount : entry.wordCount) as number | null | undefined;
-                if (wc === undefined) return null;
-                if (wc === null) return <span className="tree-stat">/</span>;
-                return <span className="tree-stat">{wc}w</span>;
+                // 不支持的格式：占位符
+                if (!isSupportedFile(entry.name)) return <span className="tree-stat">/</span>;
+                // 图片与 csv/tsv 不看字数，统一显示文件大小
+                const sizeOnly = isImagePath(entry.name) || isCsvPath(entry.name);
+                if (!sizeOnly && entry.wordCount !== null && entry.wordCount !== undefined) {
+                  const wc = isActive && activeWordCount !== undefined ? activeWordCount : entry.wordCount;
+                  return <span className="tree-stat">{wc}w</span>;
+                }
+                // 其余（统计不了字数的文本、图片、表格）：显示文件大小
+                if (typeof entry.size === "number") {
+                  return <span className="tree-stat">{formatFileSize(entry.size)}</span>;
+                }
+                return <span className="tree-stat">/</span>;
               })()
             )}
           </>
@@ -840,6 +1012,7 @@ function TreeNode({
               folderCountMode={folderCountMode}
               folderCountMap={folderCountMap}
               activeWordCount={activeWordCount}
+              onHoverEntry={onHoverEntry}
             />
           ))}
         </div>

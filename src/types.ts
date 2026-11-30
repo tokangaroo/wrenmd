@@ -6,6 +6,11 @@ export interface FileEntry {
   isDir: boolean;
   children?: FileEntry[];
   wordCount?: number | null;
+  /** 文件字节数（目录为 null）；字数统计不了时侧栏用它显示大小 */
+  size?: number | null;
+  /** 创建 / 修改时间（Unix 毫秒） */
+  created?: number | null;
+  modified?: number | null;
 }
 
 /** resolve_path 的返回：展开 ~ 后的绝对路径 + 存在性与类型 */
@@ -25,6 +30,15 @@ export interface ContentHit {
 
 /** 文档类型：md 走 Markdown 渲染，text 走纯文本/表格视图，image 只读展示，binary 为不支持预览的占位页 */
 export type DocKind = "md" | "text" | "image" | "binary";
+
+/** 侧边栏与快速切换的文件显示范围 */
+export type FileFilter = "md" | "supported" | "all";
+
+/** 读取文件显示范围，兼容旧版 detectAllFiles 开关 */
+export function resolveFileFilter(settings: Pick<Settings, "fileFilter" | "detectAllFiles">): FileFilter {
+  if (settings.fileFilter) return settings.fileFilter;
+  return settings.detectAllFiles === false ? "md" : "all";
+}
 
 /** 工作区里一个已打开的文档（内存管理，不碰磁盘） */
 export interface OpenDoc {
@@ -61,7 +75,9 @@ export interface Settings {
   recentFiles: string[];
   /** 欢迎页是否显示「最近打开」列表，默认显示 */
   showRecentFiles?: boolean;
-  /** 文件列表与快速切换是否显示所有类型文件（关闭时仅显示 Markdown） */
+  /** 文件列表与快速切换的显示范围：Markdown / 可预览编辑的文件 / 全部（旧版为 detectAllFiles 开关） */
+  fileFilter?: FileFilter;
+  /** @deprecated 旧版布尔开关，读取时兼容为 fileFilter */
   detectAllFiles?: boolean;
   /** 侧边栏忽略的路径或正则表达式列表 */
   ignoredFiles?: string[];

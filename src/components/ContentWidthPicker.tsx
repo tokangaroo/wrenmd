@@ -1,5 +1,6 @@
 import type { TablerIcon } from "@tabler/icons-react";
 import { IconArrowsHorizontal, IconArrowsMaximize, IconArrowsMinimize } from "@tabler/icons-react";
+import { tipProps } from "../lib/tooltip";
 
 type ContentWidth = "compact" | "normal" | "wide";
 
@@ -23,7 +24,7 @@ export default function ContentWidthPicker({ value, onChange }: Props) {
           className={`content-width-option${value === option.value ? " active" : ""}`}
           role="radio"
           aria-checked={value === option.value}
-          title={option.label}
+          {...tipProps(option.label)}
           onClick={() => onChange(option.value)}
         >
           <option.Icon size={16} />

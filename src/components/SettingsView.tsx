@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { DEFAULT_CONTENT_WIDTHS, resolveContentWidths, type ImageHostConfig, type ImageRecord, type Settings } from "../types";
+import { DEFAULT_CONTENT_WIDTHS, resolveContentWidths, resolveFileFilter, type FileFilter, type ImageHostConfig, type ImageRecord, type Settings } from "../types";
 import { api } from "../lib/tauri";
 import { THEMES, asThemeSetting, type ThemeSetting } from "../lib/theme";
 import type { TablerIcon } from "@tabler/icons-react";
@@ -9,6 +9,7 @@ import { IconBook, IconDeviceDesktop, IconFile, IconFileText, IconPencil, IconPh
 import Toggle from "./Toggle";
 import Segmented from "./Segmented";
 import appIcon from "../../src-tauri/icons/icon.png";
+import { tipProps } from "../lib/tooltip";
 
 type Section = "general" | "appearance" | "editor" | "files" | "image" | "logs" | "about";
 type OpenMode = "read" | "edit";
@@ -267,7 +268,7 @@ export default function SettingsView({
   }, [commitZoom]);
   const startupFolder = settings.startupFolder ?? "none";
   const startupFolderPath = settings.startupFolderPath ?? "";
-  const detectAllFiles = settings.detectAllFiles ?? true;
+  const fileFilter = resolveFileFilter(settings);
   const folderCountMode = settings.folderCountMode ?? "md";
   const [ignoredDraft, setIgnoredDraft] = useState(() => (settings.ignoredFiles ?? []).join("\n"));
   const ignoredTimerRef = useRef<number | null>(null);
@@ -444,7 +445,7 @@ export default function SettingsView({
           type="button"
           className="settings-close-btn"
           onClick={onClose}
-          title="关闭 (Esc)"
+          {...tipProps("关闭 (Esc)")}
           aria-label="关闭设置"
         >
           <IconX size={14} />
@@ -495,12 +496,12 @@ export default function SettingsView({
                 清除记录
               </button>
             </Row>
-            <Row title="缩放比例" desc="控制应用程序的整体缩放比例（拖动松手后生效）">
+            <Row title="缩放比例" desc="控制应用程序的整体缩放比例">
               <div className="settings-zoom">
                 <button
                   type="button"
                   className="settings-zoom-reset"
-                  title="重置为 100%"
+                  {...tipProps("重置为 100%", { side: "bottom" })}
                   aria-label="重置缩放比例"
                   disabled={zoomDraft === 100 && zoomScale === 100}
                   onClick={() => {
@@ -540,7 +541,7 @@ export default function SettingsView({
 
         {section === "appearance" && (
           <Section title="外观">
-            <Row title="主题" desc="跟随系统外观或手动指定主题；新主题在 lib/theme.ts 注册">
+            <Row title="主题" desc="跟随系统外观或手动指定主题">
               <Segmented<ThemeSetting>
                 value={theme}
                 onChange={(v) => onChange({ theme: v })}
@@ -550,7 +551,7 @@ export default function SettingsView({
                 ]}
               />
             </Row>
-            <Row title="界面字体" desc="菜单、侧边栏、标签页与设置界面使用的字体">
+            <Row title="界面字体" desc="菜单栏、侧边栏、标签页与设置界面使用的字体">
               <select
                 className="settings-select"
                 value={uiFont}
@@ -567,7 +568,7 @@ export default function SettingsView({
                 ))}
               </select>
             </Row>
-            <Row title="正文字体" desc="Markdown 预览正文使用的字体">
+            <Row title="正文字体" desc="预览与编辑正文使用的字体">
               <select
                 className="settings-select"
                 value={bodyFont}
@@ -672,7 +673,7 @@ export default function SettingsView({
               </Row>
             </Group>
             <Group title="版面与显示">
-              <Row title="内容宽度" desc="切换正文与编辑区的排版宽度，宽屏适合长代码与大表格">
+              <Row title="内容宽度" desc="切换正文与编辑区的排版宽度">
                 <Segmented<ContentWidth>
                   value={contentWidth}
                   onChange={(v) => onChange({ contentWidth: v })}
@@ -724,7 +725,6 @@ export default function SettingsView({
                     className="settings-width-reset"
                     disabled={isDefaultWidths}
                     onClick={resetWidths}
-                    title="恢复默认（680 / 900 / 不限）"
                   >
                     重置
                   </button>
@@ -764,19 +764,19 @@ export default function SettingsView({
               </Row>
               <Row
                 title="使用制表符"
-                desc="开启后，Tab 键将使用制表符来完成缩进。关闭后 Tab 键将使用空格完成缩进。"
+                desc="开启后 Tab 键将使用制表符来完成缩进，关闭后 Tab 键将使用空格完成缩进"
               >
                 <Toggle checked={indentWithTabs} onChange={(v) => onChange({ indentWithTabs: v })} />
               </Row>
             </Group>
             <Group title="智能编辑">
-              <Row title="自动补全英文标点符号" desc="自动补全英文括号和引号。">
+              <Row title="自动补全英文标点符号" desc="自动补全英文括号和引号">
                 <Toggle checked={autoCloseBrackets} onChange={(v) => onChange({ autoCloseBrackets: v })} />
               </Row>
-              <Row title="自动补全 Markdown 语法" desc="自动补全表示粗体和斜体的标记。">
+              <Row title="自动补全 Markdown 语法" desc="自动补全表示粗体和斜体的标记">
                 <Toggle checked={autoCloseMarkdown} onChange={(v) => onChange({ autoCloseMarkdown: v })} />
               </Row>
-              <Row title="智能列表" desc="开启后将根据换行和缩进情况自动调整列表符号。">
+              <Row title="智能列表" desc="开启后将根据换行和缩进情况自动调整列表符号">
                 <Toggle checked={smartLists} onChange={(v) => onChange({ smartLists: v })} />
               </Row>
             </Group>
@@ -817,14 +817,22 @@ export default function SettingsView({
               </Row>
             )}
             <Row
-              title="检测所有类型文件"
-              desc="在文件列表和快速切换中显示所有类型的文件，包括暂不支持预览的类型；关闭时仅显示 Markdown 文件。"
+              title="文件列表显示范围"
+              desc="在文件列表和快速切换中显示哪些文件"
             >
-              <Toggle checked={detectAllFiles} onChange={(v) => onChange({ detectAllFiles: v })} />
+              <Segmented<FileFilter>
+                value={fileFilter}
+                onChange={(v) => onChange({ fileFilter: v })}
+                options={[
+                  { value: "md", label: "Markdown 文件" },
+                  { value: "supported", label: "支持文件" },
+                  { value: "all", label: "所有文件" },
+                ]}
+              />
             </Row>
             <Row
               title="忽略文件"
-              desc="每行输入一个路径（如 drafts/、*.tmp）或正则表达式（如 ^_、/\\.bak$/），匹配的项将在侧边栏中隐藏。"
+              desc="每行输入一个路径或正则表达式，匹配的项将在侧边栏中隐藏。"
             >
               <textarea
                 className="settings-input settings-textarea"
@@ -980,7 +988,7 @@ export default function SettingsView({
                   />
                   <div className="settings-image-meta">
                     <div className="settings-image-name">{img.fileName}</div>
-                    <div className="settings-image-source" title={img.sourcePath ?? ""}>
+                    <div className="settings-image-source" {...tipProps(img.sourcePath ?? "")}>
                       {img.sourcePath ?? "未关联文章"}
                     </div>
                   </div>
@@ -1015,12 +1023,6 @@ export default function SettingsView({
                 <div className="settings-row-desc">
                   按天归档为 JSONL 文件，单文件最多 {logInfo?.max_entries ?? 500} 条，保留近{" "}
                   {logInfo?.keep_days ?? 7} 天
-                  {logInfo?.dir && (
-                    <>
-                      <br />
-                      {logInfo.dir}
-                    </>
-                  )}
                 </div>
               </div>
               <div className="settings-row-control">
@@ -1056,10 +1058,6 @@ export default function SettingsView({
                 <div className="settings-test-message">{logNotice.text}</div>
               </div>
             )}
-            <div className="settings-hint">
-              出现问题时，把「复制最近日志」的内容发给作者，可快速定位。日志保存在
-              ~/.wrenmd/logs/。
-            </div>
           </Section>
         )}
 
@@ -1070,9 +1068,8 @@ export default function SettingsView({
               <div className="about-logo">WrenMD</div>
               <div className="about-version">版本 {version || "…"}</div>
               <div className="about-desc">
-                基于 Sparrow 开发的轻巧本地纯文本编辑器，完整支持 Markdown。
+                基于 maoruibin/sparrow 开发的本地纯文本编辑器，完整支持 Markdown，轻巧无负担
               </div>
-              <div className="about-author">基于 maoruibin/sparrow</div>
             </div>
           </Section>
         )}

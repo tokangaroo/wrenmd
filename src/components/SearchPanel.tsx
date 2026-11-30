@@ -10,6 +10,7 @@ import {
 } from "@codemirror/search";
 import { IconChevronRight, IconPencil, IconSearch, IconX } from "@tabler/icons-react";
 import { revealFoldedElement } from "../lib/markdown";
+import { tipProps } from "../lib/tooltip";
 
 interface Props {
   /** CodeMirror 视图（编辑模式及只读代码预览模式） */
@@ -316,7 +317,7 @@ export default function SearchPanel({
       <div className="search-row">
         <button
           className="search-icon-btn search-expand"
-          title={showReplace ? "收起替换 (Ctrl+Alt+F)" : "展开替换 (Ctrl+Alt+F)"}
+          {...tipProps(showReplace ? "收起替换 (Ctrl+Alt+F)" : "展开替换 (Ctrl+Alt+F)")}
           onClick={() => {
             setShowReplace((v) => {
               const nv = !v;
@@ -340,33 +341,33 @@ export default function SearchPanel({
           {query && <span className="search-count">{count.total ? `${count.current}/${count.total}` : "0"}</span>}
           <button
             className={`search-toggle${caseSensitive ? " on" : ""}`}
-            title="区分大小写"
+            {...tipProps("区分大小写")}
             onClick={() => setCaseSensitive((v) => !v)}
           >
             Aa
           </button>
           <button
             className={`search-toggle${wholeWord ? " on" : ""}`}
-            title="全字匹配"
+            {...tipProps("全字匹配")}
             onClick={() => setWholeWord((v) => !v)}
           >
             W
           </button>
           <button
             className={`search-toggle${regexp ? " on" : ""}`}
-            title="正则表达式"
+            {...tipProps("正则表达式")}
             onClick={() => setRegexp((v) => !v)}
           >
             .*
           </button>
         </div>
-        <button className="search-icon-btn" title="上一个 (Ctrl+Shift+G)" onClick={prev}>
+        <button className="search-icon-btn" {...tipProps("上一个 (Ctrl+Shift+G)")} onClick={prev}>
           <IconChevronRight size={14} className="icon-rot-up" />
         </button>
-        <button className="search-icon-btn" title="下一个 (Ctrl+G)" onClick={next}>
+        <button className="search-icon-btn" {...tipProps("下一个 (Ctrl+G)")} onClick={next}>
           <IconChevronRight size={14} className="icon-rot-down" />
         </button>
-        <button className="search-icon-btn" title="关闭 (Esc)" onClick={onClose}>
+        <button className="search-icon-btn" {...tipProps("关闭 (Esc)")} onClick={onClose}>
           <IconX size={13} />
         </button>
       </div>

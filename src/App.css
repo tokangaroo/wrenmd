@@ -90,6 +90,8 @@ body.sidebar-resizing {
 .sidebar-header .title {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: center;
   font-size: 13px;
   font-weight: 400;
   line-height: 1;
@@ -98,6 +100,23 @@ body.sidebar-resizing {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 目录名只在文字自身上可点/变色，右侧空白保持普通区域 */
+.sidebar-header .title-link,
+.sidebar-header .title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-header .title-link {
+  cursor: pointer;
+}
+
+.sidebar-header .title-link:hover {
+  color: var(--ui-accent);
 }
 
 .sidebar-header .icon-btn {
@@ -261,6 +280,12 @@ body.sidebar-resizing {
   font-variant-numeric: tabular-nums;
 }
 
+.tree-node .tree-stat.outline-h-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ui-fg-faint);
+}
+
 /* ===== 文件树 ===== */
 .tree-node {
   display: flex;
@@ -285,6 +310,12 @@ body.sidebar-resizing {
 .tree-node.active {
   color: var(--ui-accent);
   background: var(--ui-accent-soft);
+}
+
+/* 选中行的图标与标题层级标记跟随文字用强调色 */
+.tree-node.active .icon,
+.tree-node.active .tree-stat.outline-h-icon {
+  color: var(--ui-accent);
 }
 
 .tree-node .arrow {
@@ -315,11 +346,11 @@ body.sidebar-resizing {
 }
 
 .tree-node.dir .icon {
-  color: var(--ui-fg-muted);
+  color: var(--ui-accent);
 }
 
-.tree-node.dir .icon svg {
-  fill: var(--ui-selected);
+.tree-node.dir:not(.root) .icon svg {
+  fill: var(--ui-accent-soft);
 }
 
 .tree-node .name {
@@ -335,7 +366,8 @@ body.sidebar-resizing {
 }
 
 .tree-children {
-  margin-left: 9px;
+  /* .tree-node padding-left: 6px + .arrow width: 14px / 2 = 13px，1px 竖线取 12.5px 严格居中对齐 */
+  margin-left: 12.5px;
   border-left: 1px solid var(--ui-border);
   padding-left: 0;
 }
@@ -433,16 +465,17 @@ body.sidebar-resizing {
   max-width: var(--content-max-compact, 680px);
 }
 
-/* CSV/TSV 表格视图（阅读模式渲染，编辑模式仍是源码文本） */
+/* CSV/TSV 表格视图（预览与编辑均对齐项目版心与 Zinc + Amber 风格） */
 .csv-view {
   display: flex;
   flex-direction: column;
   width: 100%;
+  max-width: calc(var(--content-max-normal, 900px) + 87px);
   flex: 1;
   min-height: 0;
-  /* 内容宽度与 md/plain/edit 视图统一：compact 680 / normal 900 / wide none（可在设置中自定义） */
-  max-width: var(--content-max-normal, 900px);
   margin: 0 auto;
+  padding: 20px 39px 24px 48px;
+  outline: none;
 }
 
 .content.wide .csv-view {
@@ -450,52 +483,114 @@ body.sidebar-resizing {
 }
 
 .content.compact .csv-view {
-  max-width: var(--content-max-compact, 680px);
+  max-width: calc(var(--content-max-compact, 680px) + 87px);
 }
 
 .csv-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--ui-border);
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0 0 12px;
   flex: none;
+}
+
+.csv-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .csv-info {
   font-size: 12px;
   color: var(--ui-fg-muted);
-  margin-right: auto;
 }
 
-.csv-copy-btn {
+.csv-selection-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.csv-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.csv-search {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  height: 27px;
   border: 1px solid var(--ui-border);
+  border-radius: 6px;
   background: var(--ui-bg);
+  color: var(--ui-fg-muted);
+}
+
+.csv-search:focus-within {
+  border-color: var(--ui-accent);
+}
+
+.csv-search input {
+  width: 112px;
+  border: none;
+  outline: none;
+  background: transparent;
   color: var(--ui-fg);
   font-size: 12px;
-  padding: 4px 10px;
-  border-radius: 6px;
+}
+
+.csv-search input::placeholder {
+  color: var(--ui-fg-muted);
+}
+
+.csv-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-fg-muted);
   cursor: pointer;
 }
 
-.csv-copy-btn:hover:not(:disabled) {
+.csv-search-clear:hover {
   background: var(--ui-hover);
+  color: var(--ui-fg);
 }
 
-.csv-copy-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
+.csv-table-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-bg);
+  overflow: hidden;
 }
 
 .csv-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 0 48px;
 }
 
 .csv-table {
-  border-collapse: collapse;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
   font-family: var(--font-mono);
   font-size: 12.5px;
   line-height: 1.5;
@@ -503,48 +598,103 @@ body.sidebar-resizing {
 
 .csv-table th,
 .csv-table td {
-  border: 1px solid var(--ui-border);
-  padding: 4px 10px;
+  border-right: 1px solid var(--ui-border);
+  border-bottom: 1px solid var(--ui-border);
+  padding: 6px 12px;
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
   white-space: pre-wrap;
   word-break: break-word;
-  max-width: 420px;
+  max-width: 360px;
+}
+
+.csv-table th:last-child,
+.csv-table td:last-child {
+  border-right: none;
+}
+
+.csv-table tbody tr:last-child td {
+  border-bottom: none;
 }
 
 .csv-table thead th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 2;
   background: var(--ui-bg-sub);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--ui-fg);
+  cursor: pointer;
+  user-select: none;
 }
 
-.csv-table tbody tr {
-  cursor: default;
-}
-
-.csv-table tbody tr:hover {
+.csv-table tbody tr:hover td:not(.csv-rowno) {
   background: var(--ui-hover);
 }
 
-.csv-table tbody tr.selected {
-  background: var(--ui-selected);
+.csv-table tbody td {
+  cursor: cell;
+  user-select: none;
+}
+
+.csv-table tbody td.cell-selected {
+  background: var(--ui-accent-soft) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-accent) 45%, transparent);
+}
+
+.csv-table tbody tr.row-selected .csv-rowno,
+.csv-table thead th.col-selected {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
 }
 
 .csv-rowno {
   position: sticky;
   left: 0;
-  background: var(--ui-bg);
+  z-index: 1;
+  background: var(--ui-bg-sub);
   color: var(--ui-fg-muted);
-  text-align: right;
+  text-align: center !important;
   user-select: none;
-  min-width: 44px;
+  width: 46px;
+  min-width: 46px;
+  padding: 6px 8px !important;
+  cursor: pointer;
 }
 
-thead .csv-rowno {
+thead .csv-rowno.csv-corner {
+  z-index: 3;
+}
+
+.csv-empty {
+  text-align: center !important;
+  padding: 36px 16px !important;
+  color: var(--ui-fg-muted);
+}
+
+.csv-cell-input {
+  width: 100%;
+  min-width: 60px;
+  border: none;
+  outline: 2px solid var(--ui-accent);
+  border-radius: 3px;
+  background: var(--ui-bg);
+  color: var(--ui-fg);
+  font: inherit;
+  padding: 1px 4px;
+  margin: -1px -4px;
+}
+
+.csv-source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 39px 8px 48px;
+  border-bottom: 1px solid var(--ui-border);
   background: var(--ui-bg-sub);
+  font-size: 12px;
+  color: var(--ui-fg-muted);
+  flex: none;
 }
 
 /* 图片只读展示：点击切换 适应窗口 / 原始大小 */
@@ -1226,7 +1376,7 @@ thead .csv-rowno {
 .tb-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   padding-right: 10px;
   flex-shrink: 0;
 }
@@ -1257,6 +1407,16 @@ thead .csv-rowno {
 }
 
 .win-btn:active {
+  background: var(--ui-selected);
+}
+
+/* 最大化按钮由原生汇子窗口接管鼠标，悬停/按下用事件状态绘制 */
+.win-btn.hovered {
+  background: var(--ui-hover);
+  color: var(--ui-fg);
+}
+
+.win-btn.pressed {
   background: var(--ui-selected);
 }
 
@@ -1471,7 +1631,7 @@ thead .csv-rowno {
   white-space: nowrap;
   user-select: none;
   position: relative;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.18s cubic-bezier(0.2, 0.7, 0.3, 1);
 }
 
 .tab:hover {
@@ -1503,6 +1663,40 @@ thead .csv-rowno {
 
 .tab.preview .tab-name {
   font-style: italic;
+}
+
+/* 拖动排序：被拖标签抬起跟手，其余标签平滑让位，落点用 2px 强调色竖线提示 */
+.tab.dragging {
+  z-index: 3;
+  cursor: grabbing;
+  background: var(--ui-bg);
+  box-shadow: var(--ui-shadow-md);
+  /* 跟手：位移不加过渡，只保留底色过渡 */
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.tab.drop-before::before,
+.tab.drop-end::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--ui-accent);
+  z-index: 2;
+}
+
+.tab.drop-before::before {
+  left: 0;
+}
+
+.tab.drop-end::before {
+  right: 0;
+}
+
+/* 重排落定帧：关掉过渡，避免位移与布局换位叠加成回弹 */
+.tab.no-anim {
+  transition: none;
 }
 
 .tab-save {
@@ -1558,7 +1752,84 @@ thead .csv-rowno {
   background: var(--ui-hover);
 }
 
-/* 工具栏紧凑图标按钮（侧边栏 / 更多）：无填充幽灵风格 */
+/* ===== 自绘提示层（全局单例） ===== */
+.tip-layer {
+  position: fixed;
+  /* 高于快速切换(1800)、设置(1000)、搜索面板(1500)，低于右键菜单(2000)与 toast(3000) */
+  z-index: 1900;
+  /* 关键：max-width 要包含内边距与边框，否则算好的宽度会再多出 22px 越界 */
+  box-sizing: border-box;
+  max-width: 320px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--ui-bg);
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow-md);
+  color: var(--ui-fg);
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+  animation: tipIn 0.1s ease-out;
+}
+
+.tip-title,
+.tip-line {
+  /* 长文本换行显示，不再单行省略（路径允许在任意位置断行） */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.tip-title {
+  font-weight: 500;
+}
+
+.tip-line {
+  color: var(--ui-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 箭头：方框旋转 45°，只留外侧两条边 */
+.tip-arrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: var(--ui-bg);
+}
+
+/* 指向左侧锚点（提示在锚点右边） */
+.tip-arrow.left {
+  left: -4.5px;
+  border-left: 1px solid var(--ui-border);
+  border-bottom: 1px solid var(--ui-border);
+  transform: rotate(45deg);
+}
+
+/* 指向下方锚点（提示在锚点上边） */
+.tip-arrow.down {
+  bottom: -4.5px;
+  border-right: 1px solid var(--ui-border);
+  border-bottom: 1px solid var(--ui-border);
+  transform: rotate(45deg);
+}
+
+/* 指向上方锚点（提示在锚点下边） */
+.tip-arrow.up {
+  top: -4.5px;
+  border-top: 1px solid var(--ui-border);
+  border-left: 1px solid var(--ui-border);
+  transform: rotate(45deg);
+}
+
+@keyframes tipIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 工具栏紧凑图标按钮（侧边栏 / 更多）：无填充幽灵风格，字色与「编辑」按钮一致 */
 .tb-icon {
   width: 28px;
   height: 28px;
@@ -1568,7 +1839,7 @@ thead .csv-rowno {
   border: none;
   border-radius: 7px;
   background: transparent;
-  color: var(--ui-fg);
+  color: var(--ui-fg-muted);
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
@@ -1576,11 +1847,6 @@ thead .csv-rowno {
 .tb-icon:hover {
   background: var(--ui-hover);
   color: var(--ui-fg);
-}
-
-.tb-icon.active {
-  background: var(--ui-selected);
-  color: var(--ui-accent);
 }
 
 .tb-toggle {
@@ -1870,12 +2136,6 @@ thead .csv-rowno {
   color: var(--ui-fg-muted);
   margin-top: 14px;
   line-height: 1.6;
-}
-
-.about-author {
-  font-size: 12px;
-  color: var(--ui-fg-muted);
-  margin-top: 10px;
 }
 
 /* Toggle 开关 */

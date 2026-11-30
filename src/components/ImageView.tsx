@@ -13,7 +13,6 @@ const MAX_SCALE = 8;
 
 /** 图片只读展示：滚轮缩放、左键按住拖动平移、左键双击恢复默认视图 */
 export default function ImageView({ path, onReveal }: Props) {
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
@@ -37,7 +36,6 @@ export default function ImageView({ path, onReveal }: Props) {
     stateRef.current = { scale: 1, offset: { x: 0, y: 0 } };
     setScale(1);
     setOffset({ x: 0, y: 0 });
-    setSize(null);
     setFailed(false);
   }, [path]);
 
@@ -109,8 +107,6 @@ export default function ImageView({ path, onReveal }: Props) {
     setOffset({ x: 0, y: 0 });
   };
 
-  const isDefault = Math.abs(scale - 1) < 0.001 && offset.x === 0 && offset.y === 0;
-
   if (failed) {
     return (
       <UnsupportedView
@@ -140,14 +136,8 @@ export default function ImageView({ path, onReveal }: Props) {
           style={{
             transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`,
           }}
-          onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
           onError={() => setFailed(true)}
-          title="滚轮缩放 · 左键拖拽移动 · 双击恢复默认"
         />
-      </div>
-      <div className="floating-stats">
-        {size ? `${size.w} × ${size.h} px · ` : ""}
-        {isDefault ? "适应窗口" : `${Math.round(scale * 100)}%`}
       </div>
     </div>
   );
