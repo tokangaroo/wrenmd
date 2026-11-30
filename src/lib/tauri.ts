@@ -15,13 +15,10 @@ export const api = {
   createTextFile: (parent: string, name: string, ext?: string) =>
     invoke<string>("create_text_file", { parent, name, ext }),
   isLikelyBinary: (path: string) => invoke<boolean>("is_likely_binary", { path }),
-  // Cmd+P 万能打开：解析路径（~ 展开、相对路径基于 base）+ 搜索（Spotlight 文件名 / 全文）
+  // Cmd+P 万能打开：解析路径（~ 展开、相对路径基于 base）+ 搜索
   resolvePath: (input: string, base?: string) =>
     invoke<PathResolution>("resolve_path", { input, base: base ?? null }),
-  searchSpotlight: (query: string) => invoke<string[]>("search_spotlight", { query }),
-  searchSpotlightContent: (query: string) =>
-    invoke<string[]>("search_spotlight_content", { query }),
-  // 工作区内容 grep（不依赖 Spotlight 索引，返回行号与片段）
+  // 工作区内容 grep（返回行号与片段）
   searchWorkspaceContent: (root: string, query: string) =>
     invoke<ContentHit[]>("search_workspace_content", { root, query }),
   createDirectory: (parent: string, name: string) =>
@@ -50,13 +47,6 @@ export const api = {
       sourcePath,
     }),
   testImageHost: () => invoke<string>("test_image_host"),
-  newFileInDir: (dir: string, kind: string) =>
-    invoke<string>("new_file_in_dir", { dir, kind }),
-  installNewFileServices: (types: string[]) =>
-    invoke<void>("install_new_file_services", { types }),
-  uninstallNewFileServices: () => invoke<void>("uninstall_new_file_services"),
-  // macOS「打开方式」冷启动缓冲：取出（并清空）启动期间暂存的待打开文件路径
-  drainPendingOpenFile: () => invoke<string | null>("drain_pending_open_file"),
   // 外部修改监听：全量替换已打开文件列表，变化时后端 emit "file-changed"
   watchFiles: (paths: string[]) => invoke<void>("watch_files", { paths }),
   // ===== 行为日志 =====

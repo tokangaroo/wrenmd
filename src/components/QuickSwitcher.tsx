@@ -67,9 +67,7 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
   const [resolution, setResolution] = useState<PathResolution | null>(null);
-  const [remote, setRemote] = useState<{ spotlight: string[]; content: string[]; workspaceContent: ContentHit[] }>({
-    spotlight: [],
-    content: [],
+  const [remote, setRemote] = useState<{ workspaceContent: ContentHit[] }>({
     workspaceContent: [],
   });
   const inputRef = useRef<HTMLInputElement>(null);
@@ -96,12 +94,12 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
   }, [query, workspaceTree]);
 
   // 输入变化 → 防抖后并行查：路径解析（路径模式任意输入 / 面板模式 / ~ ./ 开头）
-  // 或 搜索（Spotlight 文件名/全文 + 工作区内容 grep）
+  // 或 工作区内容 grep
   useEffect(() => {
     const q = query.trim();
     let cancelled = false;
     setResolution(null);
-    setRemote({ spotlight: [], content: [], workspaceContent: [] });
+    setRemote({ workspaceContent: [] });
     if (!q || q.length < 2) return;
     const timer = setTimeout(async () => {
       if (pathOnly || looksLikePathInput(q)) {
@@ -109,12 +107,10 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
         if (!cancelled) setResolution(r);
         return;
       }
-      const [spotlight, content, workspaceContent] = await Promise.all([
-        api.searchSpotlight(q),
-        api.searchSpotlightContent(q),
-        workspaceDir ? api.searchWorkspaceContent(workspaceDir, q) : Promise.resolve([] as ContentHit[]),
-      ]);
-      if (!cancelled) setRemote({ spotlight, content, workspaceContent });
+      const workspaceContent = workspaceDir
+        ? await api.searchWorkspaceContent(workspaceDir, q)
+        : ([] as ContentHit[]);
+      if (!cancelled) setRemote({ workspaceContent });
     }, 160);
     return () => {
       cancelled = true;
@@ -142,7 +138,7 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
     };
     addSection("最近", recentMatches);
     addSection("工作区", workspaceMatches);
-    // 工作区内容命中：本地 grep，比 Spotlight 更可靠；文件名节已出现过的文件跳过
+    // 工作区内容命中：本地 grep，文件名节已出现过的文件跳过
     const contentFresh = remote.workspaceContent
       .filter((h) => !seen.has(h.path))
       .sort(
@@ -156,8 +152,6 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
         out.push({ type: "content", hit: h });
       }
     }
-    addSection("Spotlight", remote.spotlight);
-    addSection("Spotlight 内容", remote.content);
     return out;
   }, [resolution, recentMatches, workspaceMatches, remote, pathOnly, query]);
 

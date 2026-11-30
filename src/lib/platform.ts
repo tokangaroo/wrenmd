@@ -1,21 +1,13 @@
 /**
- * 平台工具层：所有「Mac / Windows 表现不同」的判断集中在这里，
- * 业务代码不散写 navigator.userAgent / 分隔符解析。
+ * 平台工具层：Windows 单平台下的路径工具与快捷键显示。
+ * 路径处理统一兼容 / 与 \，比较时忽略大小写。
  */
 
-/** 是否 macOS（Tauri WebView 的 UA 与系统浏览器一致） */
-export const isMac =
-  typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent);
+/** 快捷键修饰键显示 */
+export const mod = (): string => "Ctrl+";
 
-/** 是否 Windows */
-export const isWindows =
-  typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent);
-
-/** 快捷键修饰键显示：Mac ⌘ / 其他 Ctrl */
-export const mod = (): string => (isMac ? "⌘" : "Ctrl+");
-
-/** 快捷键 Shift 显示：Mac ⇧ / 其他 Shift+ */
-export const modShift = (): string => (isMac ? "⌘⇧" : "Ctrl+Shift+");
+/** 快捷键 Shift 显示 */
+export const modShift = (): string => "Ctrl+Shift+";
 
 /** 路径分隔符：Windows 兼容 \ */
 const SEP_RE = /[\\/]/;
@@ -33,29 +25,23 @@ export function dirname(p: string): string {
   return idx >= 0 ? p.slice(0, idx) : "";
 }
 
-/** 路径是否包含目录部分（兼容 / 和 \） */
-export function hasDir(p: string): boolean {
-  return p.includes("/") || p.includes("\\");
-}
-
 /** 路径归一化为 / 分隔（供图片相对路径解析等场景） */
 export function toPosix(p: string): string {
   return p.replace(/\\/g, "/");
 }
 
-/** 路径比较用归一化键：统一分隔符，Windows 下忽略大小写 */
+/** 路径比较用归一化键：统一分隔符并忽略大小写 */
 export function pathKey(p: string): string {
-  const normalized = toPosix(p);
-  return isWindows ? normalized.toLowerCase() : normalized;
+  return toPosix(p).toLowerCase();
 }
 
-/** 判断两个路径是否指向同一位置（Windows 忽略大小写与分隔符差异） */
+/** 判断两个路径是否指向同一位置（忽略大小写与分隔符差异） */
 export function samePath(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;
   return pathKey(a) === pathKey(b);
 }
 
-/** 判断文件是否位于指定目录内（正确处理根目录 / 与平台大小写敏感差异） */
+/** 判断文件是否位于指定目录内（正确处理根目录 / 与大小写差异） */
 export function isPathInDir(filePath: string, dirPath: string): boolean {
   const file = pathKey(filePath);
   const rawDir = pathKey(dirPath);

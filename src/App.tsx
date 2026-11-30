@@ -39,7 +39,7 @@ import SearchPanel from "./components/SearchPanel";
 import GoToLine from "./components/GoToLine";
 import ContentWidthPicker from "./components/ContentWidthPicker";
 import appIcon from "../src-tauri/icons/icon.png";
-import { isMac, isWindows, mod, modShift, basename, dirname, samePath, isPathInDir } from "./lib/platform";
+import { mod, modShift, basename, dirname, samePath, isPathInDir } from "./lib/platform";
 import { languageNameForPath } from "./lib/editorLanguages";
 import { asThemeSetting, isDarkTheme, resolveTheme, type ThemeId, type ThemeSetting } from "./lib/theme";
 import "./App.css";
@@ -518,7 +518,7 @@ export default function App() {
       if (isMain && effective.restoreSession) {
         const paths = [...new Set((effective.openDocs ?? []).filter(Boolean))];
         const drafts = effective.sessionDrafts ?? [];
-        const normKey = (p: string) => (isWindows ? p.toLowerCase() : p);
+        const normKey = (p: string) => p.toLowerCase();
         const draftByPath = new Map<string, SessionDraft>();
         const untitledDrafts: SessionDraft[] = [];
         for (const d of drafts) {
@@ -721,8 +721,8 @@ export default function App() {
   useEffect(() => {
     const quoteFont = (name: string) => `"${name.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
     const root = document.documentElement.style;
-    const sansBase = '"MiSans", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
-    const monoBase = '"JetBrainsMapleMono", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", monospace';
+    const sansBase = '"MiSans", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+    const monoBase = '"JetBrainsMapleMono", "Segoe UI Emoji", "Noto Color Emoji", monospace';
     const uiFontStack = settings.uiFont ? `${quoteFont(settings.uiFont)}, ${sansBase}` : sansBase;
     const monoFontStack = settings.monoFont ? `${quoteFont(settings.monoFont)}, ${monoBase}` : monoBase;
     const bodyFontStack = settings.bodyFont
@@ -954,37 +954,14 @@ export default function App() {
     [showToast]
   );
 
-  // Finder 右键「新建」Quick Action 安装/卸载（仅 macOS 真正生效）
-  const applyNewFileMenu = useCallback(
-    async (patch: Partial<Settings>) => {
-      const merged = { ...settingsRef.current, ...patch };
-      const on = merged.newFileMenuEnabled ?? false;
-      const types = (merged.newFileTypes ?? ["md", "txt"]).filter(
-        (t) => t === "md" || t === "txt"
-      );
-      if (!isMac) return; // Quick Action 仅 macOS，其余平台设置项已隐藏
-      try {
-        if (on && types.length) await api.installNewFileServices(types);
-        else await api.uninstallNewFileServices();
-      } catch (e) {
-        console.error("右键菜单安装失败", e);
-        showToast("Finder 右键菜单更新失败");
-      }
-    },
-    [showToast]
-  );
-
   // 设置页变更：持久化 + 同步派生 state（主题需同步 resolvedTheme）
   const updateSettings = useCallback(
     (patch: Partial<Settings>) => {
       const normalized = patch.restoreSession === false ? { ...patch, sessionDrafts: [] } : patch;
       saveSettings(normalized);
       if (patch.theme) setTheme(patch.theme);
-      if (patch.newFileMenuEnabled !== undefined || patch.newFileTypes !== undefined) {
-        void applyNewFileMenu(patch);
-      }
     },
-    [saveSettings, applyNewFileMenu]
+    [saveSettings]
   );
 
   // 弹窗串行队列：新请求绝不覆盖尚未结束的弹窗，杜绝 Promise 悬空与死锁
@@ -1085,7 +1062,7 @@ export default function App() {
   // 打开单个文件 → 开 Tab（已开则切换；preview=true 时复用唯一未修改的预览标签，与 VS Code 一致）
   const openPath = useCallback(
     async (path: string, activate = true, preview = false) => {
-      const openKey = isWindows ? path.toLowerCase() : path;
+      const openKey = path.toLowerCase();
       const inFlight = openingPathsRef.current.get(openKey);
       if (inFlight) {
         await inFlight;
@@ -1973,42 +1950,21 @@ export default function App() {
     };
   }, []);
 
-  // 外部唤起：Finder 右键「新建」(new-file-request) / 双击文件 (open-file-request)
+  // 外部唤起：双击关联文件（单实例转发 open-file-request）
   useEffect(() => {
-    let un1: (() => void) | undefined;
-    let un2: (() => void) | undefined;
+    let unlisten: (() => void) | undefined;
     let cancelled = false;
     (async () => {
-      un1 = await listen<{ kind: string; dir: string }>("new-file-request", async (e) => {
-        const { kind, dir } = e.payload;
-        try {
-          const p = await api.newFileInDir(dir, kind);
-          await openPath(p);
-        } catch (err) {
-          console.error("新建失败", err);
-          showToast("新建文件失败");
-        }
-      });
-      un2 = await listen<string>("open-file-request", (e) => {
+      unlisten = await listen<string>("open-file-request", (e) => {
         void openPath(e.payload);
       });
-      // 冷启动缓冲：监听注册后，取出启动期间暂存的待打开文件（macOS「打开方式」唤起）。
-      // 待开文件只属于 main——新窗口不 drain，避免抢走 main 的冷启动文件。
-      const pending = isMain ? await api.drainPendingOpenFile() : null;
-      if (!cancelled && pending) {
-        void openPath(pending);
-      }
-      if (cancelled) {
-        un1?.();
-        un2?.();
-      }
+      if (cancelled) unlisten?.();
     })();
     return () => {
       cancelled = true;
-      un1?.();
-      un2?.();
+      unlisten?.();
     };
-  }, [openPath, showToast]);
+  }, [openPath]);
 
   // Tab 集合变化 → 全量上报监听列表（只监听可编辑的 md/text；后端变化时 emit file-changed）
   useEffect(() => {
@@ -2581,22 +2537,17 @@ export default function App() {
 
   return (
     <div className={`app${dragOver ? " dragging" : ""}`}>
-      {/* 窗口级标题栏：Mac 红绿灯留白 + 左侧文档名 + 右侧按钮；Windows 自绘窗口控制键 */}
+      {/* 窗口级标题栏：左侧文档名 + 右侧按钮与自绘窗口控制键 */}
       <div
         className="titlebar"
         data-tauri-drag-region
-        onDoubleClick={
-          isWindows
-            ? (e) => {
-                // 双击标题栏空白处最大化/还原（Mac 系统自带）
-                if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region")) {
-                  void getCurrentWindow().toggleMaximize();
-                }
-              }
-            : undefined
-        }
+        onDoubleClick={(e) => {
+          // 双击标题栏空白处最大化/还原
+          if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region")) {
+            void getCurrentWindow().toggleMaximize();
+          }
+        }}
       >
-        {isMac && <div className="tb-spacer" data-tauri-drag-region />}
         <img className="tb-app-icon" src={appIcon} alt="" draggable={false} />
         <div
           className="tb-title"
@@ -2646,7 +2597,7 @@ export default function App() {
             </>
           )}
         </div>
-        {isWindows && <WindowControls />}
+        <WindowControls />
       </div>
 
       <div className="app-body">

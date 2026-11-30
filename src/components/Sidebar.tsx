@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DocKind, FileEntry } from "../types";
 import { api } from "../lib/tauri";
-import { isMac } from "../lib/platform";
 import { fileIcon } from "../lib/fileTypes";
 import { extractMarkdownOutline, type OutlineItem } from "../lib/markdown";
 import ContextMenu from "./ContextMenu";
@@ -396,7 +395,7 @@ export default function Sidebar({
 
   const fileMenu = (entry: FileEntry) => [
     { label: "打开", onClick: () => onOpenFile(entry.path) },
-    { label: isMac ? "在 Finder 中显示" : "在资源管理器中显示", onClick: () => onReveal(entry.path) },
+    { label: "在资源管理器中显示", onClick: () => onReveal(entry.path) },
     { label: "复制文件名", onClick: () => copyName(entry) },
     { label: "复制路径", onClick: () => copyPath(entry) },
     { label: "重命名", onClick: () => setRenaming({ path: entry.path, name: entry.name }) },
@@ -414,7 +413,7 @@ export default function Sidebar({
         if (name) handleNewDir(entry.path, name);
       } },
     { label: "separator", separator: true, onClick: () => {} },
-    { label: isMac ? "在 Finder 中显示" : "在资源管理器中显示", onClick: () => onReveal(entry.path) },
+    { label: "在资源管理器中显示", onClick: () => onReveal(entry.path) },
     { label: "复制文件夹名", onClick: () => copyName(entry) },
     { label: "复制路径", onClick: () => copyPath(entry) },
     { label: "重命名", onClick: () => setRenaming({ path: entry.path, name: entry.name }) },
@@ -440,7 +439,7 @@ export default function Sidebar({
             },
           },
           { label: "separator", separator: true, onClick: () => {} },
-          { label: isMac ? "在 Finder 中显示" : "在资源管理器中显示", onClick: () => onReveal(root.path) },
+          { label: "在资源管理器中显示", onClick: () => onReveal(root.path) },
           { label: "复制文件夹名", onClick: () => copyName(root) },
           { label: "复制路径", onClick: () => copyPath(root) },
           { label: "separator", separator: true, onClick: () => {} },

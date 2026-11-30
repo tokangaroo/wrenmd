@@ -138,10 +138,6 @@ export interface Settings {
   zoomScale?: number;
   /** 新建文件默认类型 */
   newFileType?: "md" | "txt";
-  /** Finder 右键「新建文件」总开关（阶段 C 接通） */
-  newFileMenuEnabled?: boolean;
-  /** 右键新建的文件类型 */
-  newFileTypes?: ("txt" | "md")[];
   /** 图床配置 */
   imageHost?: ImageHostConfig;
 }

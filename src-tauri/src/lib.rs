@@ -9,8 +9,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use s3::bucket::Bucket;
 use s3::creds::Credentials;
 use s3::region::Region;
-#[cfg(target_os = "macos")]
-use tauri::menu::{Menu, MenuItem, Submenu};
 
 pub(crate) const SETTINGS_DIR: &str = ".wrenmd";
 const SETTINGS_FILE: &str = "config.json";
@@ -112,10 +110,6 @@ pub struct Settings {
     font_size: Option<u32>,
     #[serde(default)]
     zoom_scale: Option<u32>,
-    #[serde(default)]
-    new_file_menu_enabled: Option<bool>,
-    #[serde(default)]
-    new_file_types: Vec<String>,
     #[serde(default)]
     new_file_type: Option<String>,
     #[serde(default)]
@@ -395,49 +389,6 @@ fn collect_system_fonts() -> Vec<String> {
                 }
                 if !family.is_empty() && !family.starts_with('@') {
                     fonts.entry(family.to_lowercase()).or_insert(family);
-                }
-            }
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(out) = std::process::Command::new("system_profiler")
-            .args(["SPFontsDataType", "-json"])
-            .output()
-        {
-            if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-                if let Some(items) = val.get("SPFontsDataType").and_then(|v| v.as_array()) {
-                    for item in items {
-                        if let Some(typefaces) = item.get("typefaces").and_then(|v| v.as_array()) {
-                            for tf in typefaces {
-                                if let Some(fam) = tf.get("family").and_then(|v| v.as_str()) {
-                                    let f = fam.trim();
-                                    if !f.is_empty() && !f.starts_with('.') {
-                                        fonts.entry(f.to_lowercase()).or_insert_with(|| f.to_string());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(out) = std::process::Command::new("fc-list")
-            .args([":", "family"])
-            .output()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            for line in text.lines() {
-                for fam in line.split(',') {
-                    let f = fam.trim();
-                    if !f.is_empty() {
-                        fonts.entry(f.to_lowercase()).or_insert_with(|| f.to_string());
-                    }
                 }
             }
         }
@@ -1073,33 +1024,7 @@ fn log_event(op: String, project: Option<String>, data: serde_json::Value) {
     );
 }
 
-// ===== 阶段 C：外部唤起（Finder 右键「新建」/ 单实例转发）=====
-
-/// 在指定目录新建一个空文本文件（文件名冲突自动追加序号），返回完整路径。
-#[tauri::command]
-fn new_file_in_dir(dir: String, kind: String) -> Result<String, String> {
-    let ext = if kind == "txt" { "txt" } else { "md" };
-    let parent = PathBuf::from(&dir);
-    if !parent.is_dir() {
-        return Err(format!("不是目录: {dir}"));
-    }
-    let base = "未命名";
-    let mut idx = 0i32;
-    loop {
-        let name = if idx == 0 {
-            format!("{base}.{ext}")
-        } else {
-            format!("{base} {idx}.{ext}")
-        };
-        let path = parent.join(&name);
-        if path.exists() {
-            idx += 1;
-            continue;
-        }
-        fs::write(&path, "").map_err(|e| e.to_string())?;
-        return Ok(path.to_string_lossy().to_string());
-    }
-}
+// ===== 单实例转发 =====
 
 /// 创建一个新的独立窗口（多窗口各管各的文档；仅 main 窗口持久化设置）。
 /// label 取现有 win-<n> 最大编号 + 1，窗口配置对齐 tauri.conf.json 里的 main。
@@ -1117,15 +1042,8 @@ fn spawn_window(app: &tauri::AppHandle) -> Result<String, String> {
     let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
         .title("WrenMD")
         .inner_size(1100.0, 760.0)
-        .min_inner_size(720.0, 500.0);
-
-    #[cfg(target_os = "macos")]
-    let builder = builder
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
-
-    #[cfg(target_os = "windows")]
-    let builder = builder.decorations(false);
+        .min_inner_size(720.0, 500.0)
+        .decorations(false);
 
     builder.build().map_err(|e| e.to_string())?;
     Ok(label)
@@ -1154,215 +1072,21 @@ fn route_target(app: &tauri::AppHandle) -> String {
         .unwrap_or_else(|| "main".to_string())
 }
 
-/// 单实例回调：解析外部唤起传入的 argv（右键新建 / 双击文件），定向转发给目标窗口。
+/// 单实例回调：解析外部唤起传入的 argv（双击关联文件），定向转发给目标窗口。
 #[cfg(desktop)]
 fn handle_single_instance(app: &tauri::AppHandle, argv: Vec<String>) {
     use tauri::{Emitter, Manager};
     let target = route_target(app);
-    let mut kind: Option<String> = None;
-    let mut dir: Option<String> = None;
-    let mut iter = argv.into_iter().skip(1);
-    while let Some(arg) = iter.next() {
-        if arg == "--new" {
-            kind = iter.next();
-        } else if arg == "--dir" {
-            dir = iter.next();
-        } else if !arg.starts_with('-') {
+    for arg in argv.into_iter().skip(1) {
+        if !arg.starts_with('-') {
             // 裸文件路径 → 直接打开
             let _ = app.emit_to(&target, "open-file-request", arg);
         }
-    }
-    if let (Some(kind), Some(dir)) = (kind, dir) {
-        let _ = app.emit_to(&target, "new-file-request", serde_json::json!({ "kind": kind, "dir": dir }));
     }
     if let Some(w) = app.get_webview_window(&target) {
         let _ = w.show();
         let _ = w.set_focus();
     }
-}
-
-// ---- macOS：Quick Action（.workflow）动态生成与安装 ----
-
-#[cfg(target_os = "macos")]
-fn services_dir() -> Result<PathBuf, String> {
-    let home = std::env::var("HOME").map_err(|_| "无法读取 HOME".to_string())?;
-    Ok(PathBuf::from(home).join("Library").join("Services"))
-}
-
-/// Quick Action 内执行的 AppleScript：取当前 Finder 目录，唤起麻雀在该目录新建。
-#[cfg(target_os = "macos")]
-fn quick_action_script(kind: &str) -> String {
-    format!(
-        r#"on run {{input, parameters}}
-    set theFolder to ""
-    try
-        tell application "Finder"
-            if (count of windows) > 0 then
-                set theFolder to POSIX path of ((target of front window) as alias)
-            else
-                set theFolder to POSIX path of (desktop as alias)
-            end if
-        end tell
-    end try
-    do shell script "open -n -b com.tokangaroo.wrenmd --args --new {kind} --dir " & quoted form of theFolder
-    return input
-end run"#
-    )
-}
-
-/// 写出一个单步「运行 AppleScript」Quick Action 到 ~/Library/Services。
-/// document.wflow 为标准 Automator 服务格式（输入=无，位于 Finder）。
-#[cfg(target_os = "macos")]
-fn write_workflow(label: &str, menu: &str, script: &str) -> Result<(), String> {
-    let dir = services_dir()?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let contents = dir.join(format!("WrenMD-{label}.workflow")).join("Contents");
-    fs::create_dir_all(&contents).map_err(|e| e.to_string())?;
-
-    let info_plist = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>NSServices</key>
-    <array>
-        <dict>
-            <key>NSMenuItem</key>
-            <dict><key>default</key><string>{menu}</string></dict>
-            <key>NSMessage</key><string>runWorkflowAsService</string>
-            <key>NSReturnTypes</key><array/>
-            <key>NSSendTypes</key><array/>
-        </dict>
-    </array>
-</dict>
-</plist>"#
-    );
-    fs::write(contents.join("Info.plist"), info_plist).map_err(|e| e.to_string())?;
-
-    let escaped = script.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let document_wflow = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>AMApplicationVersion</key><string>2.10</string>
-    <key>AMDocumentVersion</key><string>2</string>
-    <key>actions</key>
-    <array>
-        <dict><key>action</key>
-            <dict>
-                <key>AMAccepts</key><dict><key>Container</key><string>Static</string><key>Optional</key><true/><key>Types</key><array/></dict>
-                <key>AMActionVersion</key><string>1.0.2</string>
-                <key>AMApplication</key><array><string>Automator</string></array>
-                <key>AMParameterProperties</key><dict><key>source</key><dict/></dict>
-                <key>AMProvides</key><dict><key>Container</key><string>Dynamic</string><key>Types</key><array/></dict>
-                <key>ActionBundlePath</key><string>/System/Library/Automator/Run AppleScript.action</string>
-                <key>ActionName</key><string>Run AppleScript</string>
-                <key>ActionParameters</key><dict><key>source</key><string>{escaped}</string></dict>
-                <key>BundleIdentifier</key><string>com.apple.AppleScript.Run.Script</string>
-                <key>CFBundleVersion</key><string>1.0.2</string>
-                <key>CanShowSelectedItemsWhenRun</key><false/>
-                <key>CanShowWhenRun</key><true/>
-                <key>Category</key><array><string>AMCategoryUtilities</string></array>
-                <key>Class Name</key><string>RunScriptAction</string>
-                <key>InputUUID</key><string>00000000-0000-0000-0000-000000000001</string>
-                <key>Keywords</key><array><string>Run</string></array>
-                <key>OutputUUID</key><string>00000000-0000-0000-0000-000000000002</string>
-                <key>UUID</key><string>00000000-0000-0000-0000-000000000003</string>
-                <key>UnlocalizedApplications</key><array><string>Automator</string></array>
-                <key>WindowWidth</key><integer>516</integer>
-            </dict>
-        </dict>
-    </array>
-    <key>connectors</key><dict/>
-    <key>workflowMetaData</key>
-    <dict>
-        <key>applicationBundleIDsByPath</key><dict/>
-        <key>applicationPaths</key><array/>
-        <key>inputTypeIdentifier</key><string>com.apple.Automator.noInput</string>
-        <key>outputTypeIdentifier</key><string>com.apple.Automator.noOutput</string>
-        <key>presentationMode</key><integer>0</integer>
-        <key>processesInput</key><integer>0</integer>
-        <key>serviceApplicationPath</key><string>/System/Library/CoreServices/Finder.app</string>
-        <key>serviceInputTypeIdentifier</key><string>com.apple.Automator.service.noInput</string>
-        <key>serviceOutputTypeIdentifier</key><string>com.apple.Automator.service.noOutput</string>
-        <key>workflowTypeIdentifier</key><string>com.apple.Automator.services.menu</string>
-    </dict>
-</dict>
-</plist>"#
-    );
-    fs::write(contents.join("document.wflow"), document_wflow).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn refresh_services() {
-    let _ = std::process::Command::new("/System/Library/CoreServices/pbs")
-        .arg("-update")
-        .status();
-}
-
-#[cfg(target_os = "macos")]
-fn uninstall_services_impl() -> Result<(), String> {
-    let dir = services_dir()?;
-    for label in ["Markdown", "Text"] {
-        let p = dir.join(format!("WrenMD-{label}.workflow"));
-        if p.exists() {
-            fs::remove_dir_all(&p).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-
-/// 安装 Finder 右键「新建」Quick Action（按选定类型）。会先清理旧项。
-#[cfg(target_os = "macos")]
-#[tauri::command]
-fn install_new_file_services(types: Vec<String>) -> Result<(), String> {
-    uninstall_services_impl()?;
-    let mut entries: Vec<(&str, &str, &str)> = Vec::new(); // (label, menu, kind)
-    if types.iter().any(|t| t == "md") {
-        entries.push(("Markdown", "WrenMD：新建 Markdown", "md"));
-    }
-    if types.iter().any(|t| t == "txt") {
-        entries.push(("Text", "WrenMD：新建文本文件", "txt"));
-    }
-    for (label, menu, kind) in entries {
-        write_workflow(label, menu, &quick_action_script(kind))?;
-    }
-    refresh_services();
-    Ok(())
-}
-
-/// 卸载所有麻雀新建 Quick Action。
-#[cfg(target_os = "macos")]
-#[tauri::command]
-fn uninstall_new_file_services() -> Result<(), String> {
-    uninstall_services_impl()?;
-    refresh_services();
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-fn install_new_file_services(_types: Vec<String>) -> Result<(), String> {
-    Err("仅支持 macOS".into())
-}
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-fn uninstall_new_file_services() -> Result<(), String> {
-    Err("仅支持 macOS".into())
-}
-
-// ===== macOS「打开方式」/ 双击文件：冷启动缓冲 =====
-// macOS 经 Apple Event（RunEvent::Opened）传文件路径，不是 argv。
-// 该事件可能在前端 listen() 注册完成前就触发，因此先暂存，前端启动后 drain。
-#[derive(Default)]
-struct PendingOpenFile(std::sync::Mutex<Option<String>>);
-
-#[tauri::command]
-fn drain_pending_open_file(state: tauri::State<PendingOpenFile>) -> Option<String> {
-    state.0.lock().ok().and_then(|mut g| g.take())
 }
 
 // ===== 文件监听：已打开文件被外部修改时通知前端 =====
@@ -1495,73 +1219,6 @@ fn resolve_path(input: String, base: Option<String>) -> PathResolution {
     logged_value!("path.resolve", Some(input.as_str()), serde_json::json!({ "base": base }), resolve_path_impl(&input, base.as_deref()))
 }
 
-/// Spotlight 结果过滤系统/库目录噪声；不做扩展名白名单——
-/// 非文本文件选中后由前端定位到所在文件夹，任何类型都有意义。
-fn spotlight_noisy(path: &str) -> bool {
-    const BLOCKLIST: &[&str] = &["/System", "/Library", "/private/var", "/private/tmp", "/Applications"];
-    if BLOCKLIST.iter().any(|p| path.starts_with(p)) {
-        return true;
-    }
-    let home_lib = home_dir().join("Library").to_string_lossy().to_string();
-    path.starts_with(&home_lib)
-}
-
-/// macOS Spotlight 按名搜索（mdfind -name），毫秒级、零索引成本；仅 macOS。
-#[cfg(target_os = "macos")]
-#[tauri::command]
-fn search_spotlight(query: String, limit: Option<usize>) -> Vec<String> {
-    let limit = limit.unwrap_or(8);
-    let q = query.trim();
-    if q.is_empty() {
-        return vec![];
-    }
-    let Ok(out) = std::process::Command::new("mdfind").arg("-name").arg(q).output() else {
-        return vec![];
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
-        .filter(|l| !l.is_empty())
-        .filter(|l| !spotlight_noisy(l))
-        .take(limit)
-        .map(|l| l.to_string())
-        .collect()
-}
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-fn search_spotlight(_query: String, _limit: Option<usize>) -> Vec<String> {
-    Vec::new()
-}
-
-/// macOS Spotlight 全文搜索（mdfind 不带 -name：内容 + 文件名命中）。
-/// 目录对内容节无意义，过滤掉；与文件名节的重复由前端去重。
-#[cfg(target_os = "macos")]
-#[tauri::command]
-fn search_spotlight_content(query: String, limit: Option<usize>) -> Vec<String> {
-    let limit = limit.unwrap_or(5);
-    let q = query.trim();
-    if q.is_empty() {
-        return vec![];
-    }
-    let Ok(out) = std::process::Command::new("mdfind").arg(q).output() else {
-        return vec![];
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
-        .filter(|l| !l.is_empty())
-        .filter(|l| !spotlight_noisy(l))
-        .filter(|l| !Path::new(l).is_dir())
-        .take(limit)
-        .map(|l| l.to_string())
-        .collect()
-}
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-fn search_spotlight_content(_query: String, _limit: Option<usize>) -> Vec<String> {
-    Vec::new()
-}
-
 // ===== 工作区内容搜索（grep 式，不依赖 Spotlight 索引） =====
 
 /// 内容命中：路径 + 行号 + 该行片段（已截断）
@@ -1639,7 +1296,8 @@ fn search_workspace_content(root: String, query: String) -> Vec<ContentHit> {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {    let mut builder = tauri::Builder::default()
+pub fn run() {
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|_app| {
@@ -1647,44 +1305,6 @@ pub fn run() {    let mut builder = tauri::Builder::default()
             logger::log_app_start(cfg!(debug_assertions), 0);
             Ok(())
         });
-
-    // 菜单栏仅 macOS：Windows/Linux 不挂原生菜单（极简定位，
-    // 设置项由前端 CmdOrCtrl+, 快捷键 + 右键菜单覆盖）。
-    #[cfg(target_os = "macos")]
-    {
-        builder = builder
-            .menu(|handle| {
-                // 「新建窗口」不挂菜单加速器：快捷键由前端 keydown 独占，避免双触发开两个窗
-                let markdown = Submenu::with_items(
-                    handle,
-                    "Markdown",
-                    true,
-                    &[
-                        &MenuItem::with_id(handle, "new-window", "新建窗口", true, None::<&str>)?,
-                        &MenuItem::with_id(
-                            handle,
-                            "open-settings",
-                            "设置…",
-                            true,
-                            Some("CmdOrCtrl+,"),
-                        )?,
-                    ],
-                )?;
-                let menu = Menu::default(handle)?;
-                menu.insert(&markdown, 1)?;
-                Ok(menu)
-            })
-            .on_menu_event(|app, event| {
-                use tauri::Emitter;
-                if event.id() == "open-settings" {
-                    let _ = app.emit_to(route_target(app), "open-settings", ());
-                } else if event.id() == "new-window" {
-                    if let Err(e) = spawn_window(app) {
-                        eprintln!("新建窗口失败: {e}");
-                    }
-                }
-            });
-    }
 
     #[cfg(desktop)]
     {
@@ -1694,7 +1314,6 @@ pub fn run() {    let mut builder = tauri::Builder::default()
     }
 
     builder
-        .manage(PendingOpenFile::default())
         .manage(WatchState::default())
         .invoke_handler(tauri::generate_handler![
             get_settings,
@@ -1718,14 +1337,8 @@ pub fn run() {    let mut builder = tauri::Builder::default()
             delete_image,
             upload_image_to_s3,
             test_image_host,
-            new_file_in_dir,
             resolve_path,
-            search_spotlight,
-            search_spotlight_content,
             search_workspace_content,
-            install_new_file_services,
-            uninstall_new_file_services,
-            drain_pending_open_file,
             watch_files,
             get_log_info,
             open_log_dir,
@@ -1735,28 +1348,5 @@ pub fn run() {    let mut builder = tauri::Builder::default()
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app_handle, event| {
-            // macOS「打开方式」/ 双击文件：经 Apple Event 传来文件 URL（非 argv）。
-            // 取出文件路径 → 暂存（防冷启动丢事件）+ emit 给前端打开。
-            // RunEvent::Opened 为 macOS 专属变体；Windows 文件经 argv/单实例转发，不走这里。
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Opened { urls } = event {
-                use tauri::{Emitter, Manager};
-                // 定向到目标窗口（冷启动时只有 main，行为不变；多窗口下避免广播重复打开）
-                let target = route_target(app_handle);
-                for u in urls {
-                    if let Ok(p) = u.to_file_path() {
-                        let s = p.to_string_lossy().to_string();
-                        if let Some(state) = app_handle.try_state::<PendingOpenFile>() {
-                            if let Ok(mut g) = state.0.lock() {
-                                *g = Some(s.clone());
-                            }
-                        }
-                        let _ = app_handle.emit_to(&target, "open-file-request", s);
-                    }
-                }
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app_handle, event);
-        });
+        .run(|_app_handle, _event| {});
 }

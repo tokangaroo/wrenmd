@@ -6,8 +6,8 @@
 
 /* 内置主字体 + 彩色 Emoji / 通用回退，避免 Emoji 或生僻字符显示异常 */
 :root {
-  --font-sans: "MiSans", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
-  --font-mono: "JetBrainsMapleMono", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", monospace;
+  --font-sans: "MiSans", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  --font-mono: "JetBrainsMapleMono", "Segoe UI Emoji", "Noto Color Emoji", monospace;
   /* 窗口标题栏高度，侧栏底栏与之对齐 */
   --titlebar-h: 38px;
 }
@@ -1203,11 +1203,6 @@ thead .csv-rowno {
   padding-left: 8px;
 }
 
-.tb-spacer {
-  width: 76px;
-  flex-shrink: 0;
-}
-
 .tb-app-icon {
   width: 22px;
   height: 22px;
@@ -1234,11 +1229,6 @@ thead .csv-rowno {
   gap: 4px;
   padding-right: 10px;
   flex-shrink: 0;
-}
-
-/* Windows 自绘标题栏：无红绿灯；右侧窗口控制键由 WindowControls 渲染 */
-.platform-windows .titlebar {
-  padding-left: 8px;
 }
 
 /* ===== Windows 窗口控制按钮（最小化/最大化/关闭） ===== */

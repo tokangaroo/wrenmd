@@ -3,7 +3,6 @@ import { getVersion } from "@tauri-apps/api/app";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { DEFAULT_CONTENT_WIDTHS, resolveContentWidths, type ImageHostConfig, type ImageRecord, type Settings } from "../types";
 import { api } from "../lib/tauri";
-import { isMac } from "../lib/platform";
 import { THEMES, asThemeSetting, type ThemeSetting } from "../lib/theme";
 import type { TablerIcon } from "@tabler/icons-react";
 import { IconBook, IconDeviceDesktop, IconFile, IconFileText, IconPencil, IconPhoto, IconRefresh, IconSun, IconX } from "@tabler/icons-react";
@@ -298,13 +297,6 @@ export default function SettingsView({
     []
   );
   const newFileType: NewType = settings.newFileType ?? "md";
-  const menuOn = settings.newFileMenuEnabled ?? false;
-  const types: NewType[] = (settings.newFileTypes ?? ["md", "txt"]) as NewType[];
-
-  const toggleType = (t: NewType) => {
-    const next = types.includes(t) ? types.filter((x) => x !== t) : [...types, t];
-    onChange({ newFileTypes: next });
-  };
 
   const pickStartupFolder = async () => {
     const picked = await openDialog({ directory: true, title: "选择启动文件夹" });
@@ -863,47 +855,6 @@ export default function SettingsView({
                 ]}
               />
             </Row>
-            {isMac && (
-              <>
-                <Row
-                  title="Finder 右键「新建文件」"
-                  desc="在访达右键菜单的快速操作中加入新建文档入口"
-                >
-                  <Toggle
-                    checked={menuOn}
-                    onChange={(v) => onChange({ newFileMenuEnabled: v })}
-                  />
-                </Row>
-                <Row
-                  title="右键新建类型"
-                  desc={menuOn ? "选择右键菜单中出现哪些新建项" : "开启上方开关后可选择"}
-                >
-                  <div className="settings-checks">
-                    <label className="settings-check">
-                      <input
-                        type="checkbox"
-                        checked={types.includes("md")}
-                        disabled={!menuOn}
-                        onChange={() => toggleType("md")}
-                      />
-                      <span>Markdown (.md)</span>
-                    </label>
-                    <label className="settings-check">
-                      <input
-                        type="checkbox"
-                        checked={types.includes("txt")}
-                        disabled={!menuOn}
-                        onChange={() => toggleType("txt")}
-                      />
-                      <span>纯文本 (.txt)</span>
-                    </label>
-                  </div>
-                </Row>
-                <div className="settings-hint">
-                  macOS 需通过访达右键的快速操作触发，首次使用请在系统设置的隐私与安全扩展中勾选访达
-                </div>
-              </>
-            )}
           </Section>
         )}
 

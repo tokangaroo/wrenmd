@@ -17,8 +17,7 @@
         "height": 760,
         "minWidth": 720,
         "minHeight": 500,
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true,
+        "decorations": false,
         "dragDropEnabled": true
       }
     ],
@@ -34,12 +33,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.icns",
       "icons/icon.ico"
     ],
     "fileAssociations": [
@@ -47,24 +45,28 @@
         "ext": ["md", "markdown", "mdown", "mkd"],
         "name": "Markdown",
         "role": "Editor",
-        "rank": "Alternate",
-        "contentTypes": ["net.daringfireball.markdown"]
+        "rank": "Alternate"
       },
       {
         "ext": ["txt", "text"],
         "name": "Plain Text",
         "role": "Editor",
-        "rank": "Alternate",
-        "contentTypes": ["public.plain-text"]
+        "rank": "Alternate"
       },
       {
         "ext": ["csv", "tsv"],
         "name": "CSV File",
         "role": "Editor",
-        "rank": "Alternate",
-        "contentTypes": ["public.comma-separated-values-text"]
+        "rank": "Alternate"
       }
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "languages": ["SimpChinese"],
+        "displayLanguageSelector": false,
+        "installMode": "currentUser"
+      }
+    }
   },
   "mainBinaryName": "WrenMD"
 }

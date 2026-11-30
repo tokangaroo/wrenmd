@@ -3,8 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { IconCopy, IconMinus, IconSquare, IconX } from "@tabler/icons-react";
 
 /**
- * Windows 自绘窗口控制按钮（最小化 / 最大化-还原 / 关闭）。
- * 仅在 platform-windows 下由 App 标题栏渲染；Mac 走系统红绿灯。
+ * Windows 自绘窗口控制按钮（最小化 / 最大化-还原 / 关闭），由 App 标题栏渲染。
  */
 export default function WindowControls() {
   const [maximized, setMaximized] = useState(false);

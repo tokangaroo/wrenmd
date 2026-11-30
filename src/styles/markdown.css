@@ -13,7 +13,6 @@
   cursor: text;
   user-select: text;
   word-wrap: break-word;
-  -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 

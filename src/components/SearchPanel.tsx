@@ -316,7 +316,7 @@ export default function SearchPanel({
       <div className="search-row">
         <button
           className="search-icon-btn search-expand"
-          title={showReplace ? "收起替换 (⌥⌘F)" : "展开替换 (⌥⌘F)"}
+          title={showReplace ? "收起替换 (Ctrl+Alt+F)" : "展开替换 (Ctrl+Alt+F)"}
           onClick={() => {
             setShowReplace((v) => {
               const nv = !v;
@@ -360,10 +360,10 @@ export default function SearchPanel({
             .*
           </button>
         </div>
-        <button className="search-icon-btn" title="上一个 (⇧⌘G)" onClick={prev}>
+        <button className="search-icon-btn" title="上一个 (Ctrl+Shift+G)" onClick={prev}>
           <IconChevronRight size={14} className="icon-rot-up" />
         </button>
-        <button className="search-icon-btn" title="下一个 (⌘G)" onClick={next}>
+        <button className="search-icon-btn" title="下一个 (Ctrl+G)" onClick={next}>
           <IconChevronRight size={14} className="icon-rot-down" />
         </button>
         <button className="search-icon-btn" title="关闭 (Esc)" onClick={onClose}>
