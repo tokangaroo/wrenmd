@@ -43,8 +43,8 @@ let lastHiddenAt = 0;
 const OPEN_DELAY = 1000;
 /** 组内预热：上一个气泡刚消失就移到相邻元素，几乎立即出现 */
 const WARM_DELAY = 60;
-/** 预热窗口：鼠标在相邻控件间移动的合理时长，超过视为全新悬停 */
-const WARM_WINDOW = 700;
+/** 预热窗口：对齐 Radix 的 skipDelayDuration 默认值，超过视为全新悬停 */
+const WARM_WINDOW = 300;
 
 function emit(tip: TipPayload | null) {
   visible = tip !== null;

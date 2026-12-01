@@ -102,6 +102,52 @@
   margin: 0.35em 0;
 }
 
+/* 无序列表符号改用伪元素绘制：符号与缩进参考线共用 -1em 锚点，
+   不再依赖各字体不同的 marker 度量，换字体/字号都保持对齐 */
+.markdown-body ul > li {
+  list-style: none;
+  position: relative;
+}
+
+.markdown-body ul > li::before {
+  content: "";
+  position: absolute;
+  /* 圆心固定在 -1em，与 .indent-guides 的竖线同一锚点 */
+  left: calc(-1em - 0.18em);
+  top: calc(0.8em - 0.18em);
+  width: 0.36em;
+  height: 0.36em;
+  border-radius: 50%;
+  background: var(--ui-fg-faint);
+  pointer-events: none;
+}
+
+/* 二级空心圆 */
+.markdown-body ul ul > li::before {
+  left: calc(-1em - 0.21em);
+  top: calc(0.8em - 0.21em);
+  width: 0.42em;
+  height: 0.42em;
+  background: transparent;
+  border: 1px solid var(--ui-fg-faint);
+}
+
+/* 三级空心方块（与原生 square 对应） */
+.markdown-body ul ul ul > li::before {
+  left: calc(-1em - 0.15em);
+  top: calc(0.8em - 0.15em);
+  width: 0.3em;
+  height: 0.3em;
+  border: 1px solid var(--ui-fg-faint);
+  border-radius: 1px;
+  background: transparent;
+}
+
+/* 任务列表项自带复选框，不再画符号 */
+.markdown-body .task-list-item::before {
+  content: none;
+}
+
 .markdown-body li::marker {
   color: var(--ui-fg-faint);
 }
@@ -555,7 +601,8 @@
 .markdown-body.indent-guides li > ol::before {
   content: "";
   position: absolute;
-  left: -1.18em;
+  /* 与列表符号圆心同锚点：符号中心固定 -1em，竖线 1px 再回半像素 */
+  left: calc(-1em - 0.5px);
   top: 0;
   bottom: 0;
   width: 1px;
