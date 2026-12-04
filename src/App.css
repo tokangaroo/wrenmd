@@ -471,7 +471,7 @@ body.sidebar-resizing {
   width: 100%;
   max-width: var(--content-max-normal, 900px);
   margin: 0 auto;
-  padding: 32px 6px max(160px, 50vh);
+  padding: 30px 6px max(160px, 50vh);
   outline: none;
 }
 
@@ -665,7 +665,7 @@ body.sidebar-resizing {
   border-spacing: 0;
   font-family: var(--font-body, var(--font-mono));
   font-size: var(--table-font-size, 13px);
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .csv-table th,
@@ -2176,7 +2176,7 @@ thead .csv-rowno.csv-corner {
   box-shadow: var(--ui-shadow-md);
   color: var(--ui-fg);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.4;
   pointer-events: none;
   animation: tipIn 0.1s ease-out;
 }

@@ -10,10 +10,10 @@
   font-family: var(--font-body, var(--font-mono));
   font-size: var(--content-font-size, 14px);
   line-height: 1.6;
-  /* 三档垂直节奏（1 : 2 : 4 模数，全部锚定正文字号，14px 基准约 6 / 12 / 24px） */
-  --md-space-tight: calc(var(--content-font-size, 14px) * 0.45);
-  --md-space-block: calc(var(--content-font-size, 14px) * 0.85);
-  --md-space-section: calc(var(--content-font-size, 14px) * 1.7);
+  /* 垂直节奏（0.5× / 1× / 2× 整倍模数，14px 基准：7 / 14 / 28px） */
+  --md-space-tight: calc(var(--content-font-size, 14px) * 0.5);
+  --md-space-block: var(--content-font-size, 14px);
+  --md-space-section: calc(var(--content-font-size, 14px) * 2);
   cursor: text;
   user-select: text;
   word-wrap: break-word;
@@ -25,20 +25,20 @@
   color-scheme: dark;
 }
 
-/* 相邻块级元素：统一标准档间距，标题紧跟正文收紧为紧贴档 */
+/* 相邻块级元素：统一 1rem（14px）基准间距 */
 .markdown-body > * + * {
   margin-top: var(--md-space-block);
 }
 
-/* 标题：上远下近（章节档 / 紧贴档），全部锚定正文字号不随标题放大漂移 */
+/* 标题：上下与连续标题均统一 1rem（14px） */
 .markdown-body h1,
 .markdown-body h2,
 .markdown-body h3,
 .markdown-body h4,
 .markdown-body h5,
 .markdown-body h6 {
-  margin-top: var(--md-space-section);
-  margin-bottom: var(--md-space-tight);
+  margin-top: var(--md-space-block);
+  margin-bottom: var(--md-space-block);
   line-height: 1.4;
   font-weight: 700;
   letter-spacing: -0.01em;
@@ -46,10 +46,6 @@
 }
 
 .markdown-body :is(h1, h2, h3, h4, h5, h6) + * {
-  margin-top: var(--md-space-tight);
-}
-
-.markdown-body :is(h1, h2, h3, h4, h5, h6) + :is(h1, h2, h3, h4, h5, h6) {
   margin-top: var(--md-space-block);
 }
 
@@ -91,7 +87,7 @@
 
 .markdown-body blockquote {
   margin: var(--md-space-block) 0;
-  padding: 0.6em 1.1em;
+  padding: 10px 14px;
   border-left: 3px solid var(--md-quote-border);
   background: var(--md-quote-bg);
   border-radius: 0 6px 6px 0;
@@ -110,7 +106,7 @@
 }
 
 .markdown-body li {
-  margin: var(--md-space-tight) 0;
+  margin: var(--md-space-block) 0;
 }
 
 /* 无序列表符号改用伪元素绘制：符号与缩进参考线共用 -1em 锚点，
@@ -165,7 +161,7 @@
 
 .markdown-body li > ul,
 .markdown-body li > ol {
-  margin-bottom: 0.2em;
+  margin-bottom: 0;
 }
 
 /* 任务列表 */
@@ -186,7 +182,7 @@
   height: 15px;
   border: 1.5px solid var(--md-task-border);
   border-radius: 4px;
-  margin-right: 0.55em;
+  margin-right: var(--md-space-tight);
   vertical-align: -2px;
   cursor: pointer;
   background: var(--md-bg);
@@ -218,7 +214,7 @@
   border: 1px solid var(--md-kbd-border);
   border-bottom-width: 2px;
   border-radius: 5px;
-  padding: 0.12em 0.45em;
+  padding: 0.15em 0.4em;
   color: var(--md-kbd-fg);
 }
 
@@ -235,7 +231,7 @@
   background: var(--md-inline-code-bg);
   color: var(--md-inline-code-fg);
   border: 1px solid var(--md-inline-code-border);
-  padding: 0.14em 0.4em;
+  padding: 0.15em 0.4em;
   border-radius: 5px;
   letter-spacing: 0;
 }
@@ -256,7 +252,7 @@
 
 .markdown-body pre code {
   display: block;
-  padding: 0.85em 1.1em;
+  padding: 12px 14px;
   background: transparent;
   border: none;
   color: inherit;
@@ -274,7 +270,7 @@
 /* 代码块语言标签 */
 .markdown-body pre[data-lang] {
   position: relative;
-  padding-top: 2.15em;
+  padding-top: 29px;
 }
 
 .markdown-body pre[data-lang]::before {
@@ -283,10 +279,10 @@
   top: 0;
   left: 0;
   right: 0;
-  padding: 0.32em 1.15em;
+  padding: 5px 14px;
   font-family: var(--font-code, var(--font-mono));
-  font-size: 0.78em;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--md-code-lang-fg);
   background: var(--md-code-header-bg);
   border-bottom: 1px solid var(--md-code-border);
@@ -312,7 +308,7 @@
 
 .markdown-body th,
 .markdown-body td {
-  padding: 6px 13px;
+  padding: 6px 12px;
   border: 1px solid var(--md-table-border);
 }
 
@@ -339,7 +335,7 @@
   border: 1px solid var(--ui-border);
   box-shadow: var(--ui-shadow-sm);
   background: var(--ui-bg-sub);
-  margin: 0.4em auto;
+  margin: var(--md-space-tight) auto;
   display: block;
   cursor: zoom-in;
 }
@@ -349,7 +345,7 @@
   text-align: center;
   font-size: 0.85em;
   color: var(--ui-fg-faint);
-  margin-top: 0.4em;
+  margin-top: var(--md-space-tight);
 }
 
 .markdown-body figure {
@@ -372,7 +368,7 @@
 
 /* 宽屏模式下图片左对齐；紧凑与正常模式保持居中 */
 .content.wide .markdown-body img {
-  margin: 0.4em 0;
+  margin: var(--md-space-tight) 0;
 }
 
 .content.wide .markdown-body img + em {
@@ -477,7 +473,7 @@
 
 /* 脚注 */
 .markdown-body .footnotes {
-  margin-top: 2.5em;
+  margin-top: var(--md-space-section);
   padding-top: 1em;
   border-top: 1px solid var(--md-hr);
   font-size: 1em;
@@ -774,7 +770,7 @@
 }
 
 .markdown-body pre[data-lang] .code-copy {
-  top: 2px;
+  top: 4px;
   right: 8px;
   width: 20px;
   height: 20px;
