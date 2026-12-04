@@ -1,15 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ContentHit, FileContent, FileEntry, ImageRecord, PathResolution, Settings } from "../types";
+import type { ColorTheme, ContentHit, FileEntry, ImageRecord, PathResolution, Settings } from "../types";
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   listSystemFonts: () => invoke<string[]>("list_system_fonts"),
+  listCustomThemes: () => invoke<ColorTheme[]>("list_custom_themes"),
+  openThemesDir: () => invoke<string>("open_themes_dir"),
   // ⌘N 新建独立窗口，返回新窗口 label（win-N）
   newWindow: () => invoke<string>("new_window"),
   openDirectory: (path: string) => invoke<FileEntry>("open_directory", { path }),
   readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
-  readTextFiles: (paths: string[]) => invoke<FileContent[]>("read_text_files", { paths }),
   // 原始字节（base64）：非 UTF-8 文本（GBK / UTF-16）兜底解码用
   readFileBase64: (path: string) => invoke<string>("read_file_base64", { path }),
   writeTextFile: (path: string, content: string) =>
@@ -27,8 +28,9 @@ export const api = {
     invoke<string>("create_directory", { parent, name }),
   renamePath: (path: string, newName: string) =>
     invoke<string>("rename_path", { path, newName }),
+  movePath: (src: string, targetDir: string) =>
+    invoke<string>("move_path", { src, targetDir }),
   deletePath: (path: string) => invoke<void>("delete_path", { path }),
-  getHomeDir: () => invoke<string>("get_home_dir"),
   getTempDir: () => invoke<string>("get_temp_dir"),
   writeBinaryFile: (path: string, dataBase64: string) =>
     invoke<void>("write_binary_file", { path, dataBase64 }),
@@ -49,13 +51,13 @@ export const api = {
   ) => invoke<void>("set_max_button_rect", { rect }),
   listImages: () => invoke<ImageRecord[]>("list_images"),
   deleteImage: (id: string) => invoke<void>("delete_image", { id }),
-  uploadImageToS3: (
+  uploadImage: (
     dataBase64: string,
     mime: string,
     fileName: string,
     sourcePath: string | null
   ) =>
-    invoke<ImageRecord>("upload_image_to_s3", {
+    invoke<ImageRecord>("upload_image", {
       dataBase64,
       mime,
       fileName,

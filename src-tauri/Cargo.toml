@@ -7,7 +7,7 @@ edition = "2021"
 
 [lib]
 name = "wrenmd_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -19,6 +19,7 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
+reqwest = { version = "0.12", features = ["json", "multipart"] }
 rust-s3 = "0.37"
 dirs = "6"
 # 已打开文件的外部修改监听（FSEvents / ReadDirectoryChangesW / inotify）
@@ -29,7 +30,7 @@ encoding_rs = "0.8.44"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = "2"
 
-# 仅 Windows：调用 ShellExecute 打开文件「属性」面板
+# 仅 Windows：调用 ShellExecute 打开文件「属性」面板 + 最大化按钮贴靠布局
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
   "Win32_Foundation",

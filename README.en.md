@@ -1,19 +1,17 @@
 <div align="center">
 
-# Sparrow
+# WrenMD
 
-### It's just Markdown. Don't hire a deity.
+### A lightweight local-first plain text & Markdown editor.
 
-A tiny, fast, local-first Markdown reader & editor for macOS and Windows.
+A Windows desktop plain text and Markdown reader & editor based on [maoruibin/sparrow](https://github.com/maoruibin/sparrow).
 
-Under 10MB · Boots in a blink · No account · No cloud · No telemetry
+Local-first · Instant startup · No account · No telemetry · Per-user installer
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![macOS](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](https://github.com/maoruibin/sparrow/releases/latest)
-[![Windows](https://img.shields.io/badge/platform-Windows-blue.svg)](https://github.com/maoruibin/sparrow/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/maoruibin/sparrow/total.svg)](https://github.com/maoruibin/sparrow/releases/latest)
+[![Windows](https://img.shields.io/badge/platform-Windows-blue.svg)](https://github.com/tokangaroo/wrenmd/releases/latest)
 
-[⬇ Download](#download--install) · [🌐 Website](https://maoruibin.github.io/sparrow/) · [✨ Features](#features) · [⭐ Star](https://github.com/maoruibin/sparrow)
+[⬇ Download](#download--install) · [✨ Features](#features) · [⌨️ Shortcuts](#keyboard-shortcuts) · [🛠 Development](#development)
 
 **English** · [简体中文](./README.md)
 
@@ -21,104 +19,45 @@ Under 10MB · Boots in a blink · No account · No cloud · No telemetry
 
 ---
 
-Your tools should serve you — not the other way around. Sparrow (麻雀) is a 10MB bird that mops the floor with bloated Markdown heavyweights. Open a file, read it beautifully, jot a note, paste an image, done. **Free. Open source. Local. Minimal.**
-
-> 写个 Markdown，不用请尊佛。
-
-## Why Sparrow
-
-You just want to read or write some Markdown. You probably don't want to:
-
-- **Pay** for a Markdown editor — Typora went paid.
-- **Boot a 100MB+ IDE** to glance at one note — VS Code takes long enough to make tea.
-- **Sign in, sync, or upload** your notes to someone's server.
-
-Sparrow exists to fix that. It lands on your desktop and stays out of the way.
-
-| | Sparrow | Typora | VS Code |
-| :--- | :---: | :---: | :---: |
-| Install size | **~10MB** | ~80MB | ~100MB+ |
-| Price | **Free** | Paid | Free |
-| Open source | **Yes** | No | Yes |
-| Startup | **Instant** | Fast | Slow |
-| Markdown out of the box | ✅ | ✅ | needs extension |
-
-## Screenshots
-
-<!-- TODO: drop screenshots into docs/screenshots/ and link here -->
-<!-- ![hero](docs/screenshots/hero.png) -->
-
-> 📸 Screenshots coming soon.
-
 ## Features
 
-- **📖 Reading first** — markdown-it rendering + GFM (tables, task lists, strikethrough, footnotes)
-- **🎨 Code highlighting** — highlight.js, common languages, light/dark adaptive
-- **📊 Diagrams** — Mermaid lazy-loaded, only when you actually use it
-- **✏️ Source editing** — CodeMirror 6, toggle read/edit with `⌘/Ctrl+E`
-- **🌲 File tree** — drag a folder in, get a directory tree; right-click to create / rename / delete
-- **📑 Multi-tab** — open many docs at once; reopen where you left off after restart
-- **🖼️ Image hosting** — paste or drag an image → upload to S3-compatible storage, or save locally
-- **🗂️ Plain text too** — `.txt`, `.json`, `.log`, code files… open and edit anything text
-- **🌙 Themes** — light / dark / follow system
-- **🍎 Native feel** — macOS traffic lights / Windows frameless custom title bar with built-in MiSans font
-- **🪶 Deeply integrated** — Finder "New File" Quick Action (macOS), `.md`/`.txt` file associations, single-instance forwarding
+- **📖 Reading first** — `markdown-it` rendering + GFM (tables, task lists, strikethrough, footnotes, heading & indent folding)
+- **🎨 Syntax highlighting** — `highlight.js` for common languages, unified light/dark palette across preview and editor
+- **📊 Diagrams** — synchronous `beautiful-mermaid` rendering with lazy-loaded `mermaid` fallback
+- **✏️ Source editing** — CodeMirror 6 with `Ctrl+E` read/edit toggle and synced viewport position, smart lists, bracket/Markdown auto-close, indent guides, and modified-line markers
+- **🌲 File tree & outline** — drag a folder in for a directory tree with ignore rules, file filtering, context-menu file operations, and live Markdown heading outline
+- **📑 Multi-tab & sessions** — draggable tab reordering, preview tabs, optional session & unsaved-draft restore
+- **📊 CSV / TSV table view** — cell/row/column selection, filtering, visual editing, and TSV clipboard copy
+- **🖼️ Images & S3 hosting** — pan/zoom image viewer, paste images into local `assets/` or upload to S3-compatible storage
+- **🗂️ Plain text & encoding fallback** — open code and plain text files with automatic GB18030 / UTF-16 fallback decoding
+- **🌙 Themes & typography** — light / dark / follow system, bundled MiSans and JetBrainsMapleMono fonts, customizable fonts, font size, content width, and zoom scale
+- **🪟 Native Windows integration** — frameless custom title bar, Windows 11 Snap Layouts on maximize button, `.md`/`.txt`/`.csv` file associations, single-instance forwarding, and an isolated data directory (`~/.wrenmd`)
 
 ## Download & Install
 
-Latest release: **[github.com/maoruibin/sparrow/releases/latest](https://github.com/maoruibin/sparrow/releases/latest)**
+Latest release: **[github.com/tokangaroo/wrenmd/releases/latest](https://github.com/tokangaroo/wrenmd/releases/latest)**
 
-### macOS
+Download `*_x64-setup.exe` (NSIS installer, per-user install — **no admin privileges required**).
 
-Download the `.dmg` for your chip:
-
-- **Apple Silicon (M1/M2/M3…)** → `*_aarch64.dmg`
-- **Intel** → `*_x64.dmg`
-
-#### Blocked by macOS on first launch?
-
-Sparrow is free & open source without a paid Apple Developer certificate, so Gatekeeper may challenge the first launch. Two cases:
-
-**"Cannot verify the developer"** (common on v1.0.6+):
-
-1. Right-click Sparrow in Applications → **Open**, then confirm in the dialog;
-2. Or go to **System Settings → Privacy & Security** and click **Open Anyway** at the bottom.
-
-**"App is damaged and should be moved to the Trash"** (older builds; right-click Open won't help):
-
-1. Open Terminal (Spotlight-search `Terminal`);
-2. Paste this and press Enter:
-
-   ```bash
-   xattr -cr /Applications/Sparrow.app
-   ```
-
-3. Launch Sparrow normally.
-
-> The app itself is fine — this is macOS's routine check for non-notarized apps. The command just removes the quarantine flag added by the download.
-
-### Windows
-
-Download `*_x64-setup.exe` (NSIS installer, installs per-user — **no admin required**).
+> WrenMD uses its own application identifier (`com.tokangaroo.wrenmd`), install path, and data directory (`~/.wrenmd`), so it installs and runs cleanly alongside upstream `maoruibin/sparrow` with zero conflicts.
 
 ## Keyboard Shortcuts
 
-Mac uses `⌘`, Windows uses `Ctrl`:
-
 | Key | Action |
 | :--- | :--- |
-| `⌘/Ctrl+O` | Open file |
-| `⌘/Ctrl+⇧+O` | Open folder |
-| `⌘/Ctrl+N` | New window |
-| `⌘/Ctrl+T` | New file |
-| `⌘/Ctrl+S` | Save |
-| `⌘/Ctrl+⇧+S` | Save as |
-| `⌘/Ctrl+E` | Toggle read / edit |
-| `⌘/Ctrl+P` | Quick switcher (recent files) |
-| `⌘/Ctrl+F` | Find & replace in file (`⌥⌘F` for replace) |
-| `⌘/Ctrl+⇧+B` | Toggle sidebar |
-| `⌘/Ctrl+W` | Close document |
-| `⌘/Ctrl+,` | Settings |
+| `Ctrl+T` | New file |
+| `Ctrl+N` | New window |
+| `Ctrl+O` | Open file |
+| `Ctrl+Shift+O` | Open folder |
+| `Ctrl+P` | Quick switcher (recent files, workspace file & content search, path open) |
+| `Ctrl+S` | Save |
+| `Ctrl+Shift+S` | Save as |
+| `Ctrl+E` | Toggle preview / edit |
+| `Ctrl+F` | Find in file (`Ctrl+Alt+F` for replace) |
+| `Ctrl+L` | Go to line |
+| `Ctrl+Shift+B` | Toggle sidebar |
+| `Ctrl+W` | Close tab |
+| `Ctrl+,` | Settings |
 
 ## Development
 
@@ -127,26 +66,18 @@ pnpm install
 pnpm tauri dev
 ```
 
-Build for the current platform:
+Build the Windows x64 NSIS installer:
 
 ```bash
 pnpm tauri build
 ```
 
-Releases are produced by CI: push a `v*` tag → [`.github/workflows/release.yml`](./.github/workflows/release.yml) builds macOS (aarch64 + x86_64) and Windows (x64) and attaches them to a draft GitHub Release.
+Releases are built by CI: push a `v*` tag → [`.github/workflows/release.yml`](./.github/workflows/release.yml) builds the Windows x64 NSIS installer and attaches it to a draft GitHub Release.
 
 ## Tech Stack
 
-Tauri 2 · React 19 · markdown-it · highlight.js · Mermaid · CodeMirror 6 · Rust
-
-## Contributing
-
-Issues and PRs are welcome. For UI work, read [`design.md`](./design.md) first — it's the single source of truth for layout, type, color tokens, icons and motion.
+Tauri 2 · React 19 · TypeScript · Vite 7 · CodeMirror 6 · markdown-it · highlight.js · beautiful-mermaid / Mermaid · Rust
 
 ## License
 
-[MIT](./LICENSE) © 2026 gudong
-
-## Brand Story
-
-> A sparrow taps the window — *dong, dong*. It's the first bird to leave the Dong-Dong flock (仓咚咚、听咚咚、梦咚咚): the others all live up in the cloud, but this one insisted on landing right on your desktop. Small thing, long flight. It just wants to keep you company while you write.
+[MIT](./LICENSE)

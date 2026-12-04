@@ -1,28 +1,28 @@
 /* JetBrains Maple Mono · 只保留并声明两档：400 Regular / 700 Bold（斜体各一档） */
 
 @font-face {
-  font-family: "JetBrainsMapleMono";
+  font-family: "JetBrains Maple Mono";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
   src: url("./JetBrainsMapleMono-Regular.ttf") format("truetype");
 }
 @font-face {
-  font-family: "JetBrainsMapleMono";
+  font-family: "JetBrains Maple Mono";
   font-style: normal;
   font-weight: 700;
   font-display: swap;
   src: url("./JetBrainsMapleMono-Bold.ttf") format("truetype");
 }
 @font-face {
-  font-family: "JetBrainsMapleMono";
+  font-family: "JetBrains Maple Mono";
   font-style: italic;
   font-weight: 400;
   font-display: swap;
   src: url("./JetBrainsMapleMono-Italic.ttf") format("truetype");
 }
 @font-face {
-  font-family: "JetBrainsMapleMono";
+  font-family: "JetBrains Maple Mono";
   font-style: italic;
   font-weight: 700;
   font-display: swap;

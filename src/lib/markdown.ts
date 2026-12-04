@@ -6,7 +6,7 @@ import { renderMermaidSVG, type RenderOptions as BeautifulMermaidOptions } from 
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { isDarkTheme, type ThemeId } from "./theme";
 
-export interface MarkdownEnv {
+interface MarkdownEnv {
   fileDir?: string;
 }
 
@@ -192,6 +192,7 @@ md.renderer.rules.image = (tokens, idx, options, env: MarkdownEnv, self) => {
   if (src && !/^(https?:|data:)/.test(src)) {
     const abs = resolveImagePath(src, env.fileDir);
     if (abs) {
+      token.attrSet("data-abs", abs);
       token.attrSet("src", convertFileSrc(abs));
     }
   }
@@ -864,7 +865,10 @@ function initMermaid(
     themeVariables: {
       darkMode: isDark,
       fontFamily: uiFont,
-      fontSize: "14px",
+      fontSize:
+        (typeof document !== "undefined" &&
+          getComputedStyle(document.documentElement).getPropertyValue("--content-font-size").trim()) ||
+        "14px",
       background: n.bg,
       primaryColor: n.bgSub,
       primaryTextColor: n.fg,
@@ -1011,11 +1015,4 @@ async function renderMermaid(root: HTMLElement, theme: ThemeId) {
       block.innerHTML = `<pre class="mermaid-error">图表渲染失败：${md.utils.escapeHtml(String(e))}</pre>`;
     }
   }
-}
-
-// 提取纯文本（用于复制）
-export function extractText(html: string): string {
-  const div = document.createElement("div");
-  div.innerHTML = html;
-  return div.innerText;
 }

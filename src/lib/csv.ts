@@ -1,6 +1,6 @@
 /** CSV/TSV 解析与 TSV 序列化（RFC 4180：引号包裹、引号内换行/分隔符、"" 转义、BOM） */
 
-export const CSV_EXTS = ["csv", "tsv"];
+const CSV_EXTS = ["csv", "tsv"];
 
 export function isCsvPath(path: string | null): boolean {
   if (!path) return false;

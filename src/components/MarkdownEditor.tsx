@@ -38,28 +38,33 @@ import { tags } from "@lezer/highlight";
 import { resolveLanguageExtension } from "../lib/editorLanguages";
 import { findDeclaration, wordAt } from "../lib/gotoSymbol";
 
-/* 编辑器主题：全部引用界面层 token，浅深随 data-theme 自动切换。
-   行号 / 活动行 / 选区等已由 App.css 的 .edit-container 规则用 --ui-* 统一管理。 */
+/* 编辑器主题：全部引用编辑器语义层 --ed-*，浅深与配色主题自动切换。 */
 const editorTheme = EditorView.theme({
-  "&": { backgroundColor: "var(--ui-bg)", color: "var(--ui-fg)" },
-  ".cm-content": { caretColor: "var(--ui-accent)" },
-  ".cm-gutters": { backgroundColor: "transparent", color: "var(--ui-fg-muted)", border: "none" },
-  ".cm-activeLine": { backgroundColor: "var(--ui-hover)" },
-  ".cm-activeLineGutter": { backgroundColor: "transparent" },
+  "&": { backgroundColor: "var(--ed-bg)", color: "var(--ed-fg)" },
+  ".cm-content": { caretColor: "var(--ed-cursor)" },
+  ".cm-gutters": { backgroundColor: "transparent", color: "var(--ed-gutter-fg)", border: "none" },
+  ".cm-activeLine": { backgroundColor: "var(--ed-active-line-bg)" },
+  ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--ed-gutter-active-fg)" },
 });
 
-/* 语法高亮：引用 tokens.css 的 --hlj-*（与预览区代码高亮同一套 GitHub 配色），浅深自动切换 */
+/* 语法高亮：Markdown 语义引用 --md-* / --ed-*，代码语法引用 --hlj-* */
 const appHighlightStyle = HighlightStyle.define([
+  { tag: tags.heading1, fontWeight: "700", color: "var(--md-h1)" },
+  { tag: tags.heading2, fontWeight: "700", color: "var(--md-h2)" },
+  { tag: tags.heading3, fontWeight: "700", color: "var(--md-h3)" },
+  { tag: tags.heading4, fontWeight: "700", color: "var(--md-h4)" },
+  { tag: tags.heading5, fontWeight: "700", color: "var(--md-h5)" },
+  { tag: tags.heading6, fontWeight: "700", color: "var(--md-h6)" },
   { tag: tags.heading, fontWeight: "700" },
-  { tag: tags.strong, fontWeight: "700" },
-  { tag: tags.emphasis, fontStyle: "italic" },
-  { tag: tags.strikethrough, textDecoration: "line-through" },
-  { tag: tags.link, color: "var(--ui-accent)" },
-  { tag: tags.url, color: "var(--ui-accent)" },
-  { tag: tags.quote, color: "var(--ui-fg-muted)" },
-  { tag: tags.contentSeparator, color: "var(--ui-fg-faint)" },
-  { tag: tags.processingInstruction, color: "var(--ui-fg-faint)" },
-  { tag: tags.meta, color: "var(--ui-fg-faint)" },
+  { tag: tags.strong, fontWeight: "700", color: "var(--md-bold)" },
+  { tag: tags.emphasis, fontStyle: "italic", color: "var(--md-italic)" },
+  { tag: tags.strikethrough, textDecoration: "line-through", color: "var(--md-del)" },
+  { tag: tags.link, color: "var(--md-link)" },
+  { tag: tags.url, color: "var(--md-link)" },
+  { tag: tags.quote, color: "var(--md-quote-fg)" },
+  { tag: tags.contentSeparator, color: "var(--md-hr)" },
+  { tag: tags.processingInstruction, color: "var(--ed-syntax-marker)" },
+  { tag: tags.meta, color: "var(--ed-syntax-marker)" },
   { tag: tags.keyword, color: "var(--hlj-keyword)" },
   { tag: tags.self, color: "var(--hlj-keyword)" },
   { tag: tags.tagName, color: "var(--hlj-keyword)" },
@@ -87,6 +92,7 @@ function buildMarkdownCodeDecorations(view: EditorView): DecorationSet {
   const doc = view.state.doc;
   const items: Array<{ from: number; to: number; deco: Decoration }> = [];
   const seenLines = new Set<number>();
+  const seenListLines = new Set<number>();
   const seenInline = new Set<string>();
 
   for (const { from, to } of view.visibleRanges) {
@@ -111,6 +117,17 @@ function buildMarkdownCodeDecorations(view: EditorView): DecorationSet {
             items.push({ from: line.from, to: line.from, deco: Decoration.line({ class: cls }) });
           }
           return false;
+        }
+        if (node.name === "ListItem") {
+          const line = doc.lineAt(node.from);
+          if (!seenListLines.has(line.number)) {
+            seenListLines.add(line.number);
+            items.push({
+              from: line.from,
+              to: line.from,
+              deco: Decoration.line({ class: "cm-md-list-item" }),
+            });
+          }
         }
         if (node.name === "InlineCode") {
           if (node.to > node.from) {
@@ -670,6 +687,7 @@ function createSmartListIndentExtension(tabSize: number, indentWithTabs: boolean
 interface Props {
   value: string;
   onChange: (value: string) => void;
+  className?: string;
   /** 语言模式：md 加载 Markdown，text 为纯文本，其余按扩展名高亮 */
   language?: string;
   /** 是否显示行号 */
@@ -692,8 +710,6 @@ interface Props {
   editorRef?: { current: EditorView | null };
   /** EditorView 挂载就绪回调（支持返回清理函数，兼容 StrictMode 双挂载） */
   onEditorReady?: (view: EditorView) => (() => void) | void;
-  /** 注册 CodeMirror 滚动容器（分屏滚动联动用） */
-  onScroller?: (el: HTMLDivElement | null) => void;
   /** 是否只读（代码预览模式） */
   readOnly?: boolean;
   /** 处理剪贴板图片，返回要插入的 Markdown 字符串；未处理返回 null */
@@ -711,7 +727,7 @@ interface Props {
 export default function MarkdownEditor({
   value,
   onChange,
-  onScroller,
+  className,
   editorRef,
   onEditorReady,
   language = "md",
@@ -745,8 +761,6 @@ export default function MarkdownEditor({
   const lastSavedSyncedRef = useRef<string | null | undefined>(undefined);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
-  const onScrollerRef = useRef(onScroller);
-  onScrollerRef.current = onScroller;
   const onEditorReadyRef = useRef(onEditorReady);
   onEditorReadyRef.current = onEditorReady;
   const onPasteImageRef = useRef(onPasteImage);
@@ -859,7 +873,6 @@ export default function MarkdownEditor({
     const view = new EditorView({ state, parent: hostRef.current! });
     viewRef.current = view;
     if (editorRef) editorRef.current = view;
-    onScrollerRef.current?.(view.scrollDOM as HTMLDivElement);
     const cleanupReady = onEditorReadyRef.current?.(view);
     let scrollRaf = 0;
     const onScroll = () => {
@@ -881,7 +894,6 @@ export default function MarkdownEditor({
       cleanupReady?.();
       if (scrollRaf) cancelAnimationFrame(scrollRaf);
       view.scrollDOM.removeEventListener("scroll", onScroll);
-      onScrollerRef.current?.(null);
       if (editorRef) editorRef.current = null;
       lastSavedSyncedRef.current = undefined;
       view.destroy();
@@ -976,5 +988,5 @@ export default function MarkdownEditor({
     }
   }, [value, savedValue]);
 
-  return <div className={`edit-container${readOnly ? " readonly" : ""}`} ref={hostRef} />;
+  return <div className={`edit-container${readOnly ? " readonly" : ""}${className ? ` ${className}` : ""}`} ref={hostRef} />;
 }

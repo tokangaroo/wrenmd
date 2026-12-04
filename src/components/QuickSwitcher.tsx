@@ -33,7 +33,7 @@ function isSubseq(q: string, s: string): boolean {
 
 /** 相关性评分（越大越靠前）：文件名全等 > 前缀 > 包含（越靠前越好）> 路径包含 > 模糊子序列。
  *  q 需已小写；返回 0 表示不匹配。 */
-export function scorePath(path: string, q: string): number {
+function scorePath(path: string, q: string): number {
   const name = basename(path).toLowerCase();
   if (name === q) return 100;
   if (name.startsWith(q)) return 80;
@@ -247,7 +247,7 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
               );
             }
             if (row.type === "content") {
-              // 内容命中行：文件名 + "行号 · 命中片段"
+              // 内容命中行：文件名 + "行号 | 命中片段"
               const index = items.indexOf(row);
               const HitIcon = fileIcon(basename(row.hit.path));
               return (
@@ -261,7 +261,7 @@ export default function QuickSwitcher({ recentFiles, workspaceTree, pathOnly = f
                   <HitIcon size={14} />
                   <span className="quick-switcher-name">{basename(row.hit.path)}</span>
                   <span className="quick-switcher-path">
-                    L{row.hit.lineNo} · {row.hit.snippet}
+                    L{row.hit.lineNo} | {row.hit.snippet}
                   </span>
                 </button>
               );

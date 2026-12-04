@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import type { DocKind, FileEntry } from "../types";
 import { api } from "../lib/tauri";
 import { fileIcon, isImagePath, isSupportedFile } from "../lib/fileTypes";
@@ -10,10 +11,13 @@ import {
   IconArrowDown,
   IconArrowUp,
   IconChevronRight,
+  IconDatabaseImport,
   IconFolder,
-  IconFolderFilled,
+  IconFolderUser,
   IconFolderOpen,
   IconFolderPlus,
+  IconPin,
+  IconPlus,
   IconH1,
   IconH2,
   IconH3,
@@ -94,6 +98,10 @@ interface SidebarProps {
   onOpenFile: (path: string, preview?: boolean) => void;
   onOpenDir: () => void;
   onCloseDir: () => void;
+  pinnedFolders?: string[];
+  onSelectPinnedFolder?: (path: string) => void;
+  onPinFolder?: (path: string) => void;
+  onUnpinFolder?: (path: string) => void;
   /** 初始宽度（来自设置），拖动结束后通过 onWidthCommit 回写 */
   initialWidth?: number;
   onWidthCommit?: (width: number) => void;
@@ -223,6 +231,10 @@ export default function Sidebar({
   onOpenFile,
   onOpenDir,
   onCloseDir,
+  pinnedFolders = [],
+  onSelectPinnedFolder,
+  onPinFolder,
+  onUnpinFolder,
   onRefresh,
   onTreeChanged,
   onPathRenamed,
@@ -243,6 +255,37 @@ export default function Sidebar({
   onScrollEdge,
 }: SidebarProps) {
   const [tab, setTab] = useState<"files" | "outline">("files");
+  const [pinnedOpen, setPinnedOpen] = useState(false);
+  const [draggingEntry, setDraggingEntry] = useState<{ path: string; name: string; isDir: boolean } | null>(null);
+  const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+  const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
+  const suppressClickRef = useRef(false);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => dragCleanupRef.current?.(), []);
+  const pinnedPopoverRef = useRef<HTMLDivElement>(null);
+  const pinnedBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!pinnedOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        pinnedPopoverRef.current?.contains(target) ||
+        pinnedBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setPinnedOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPinnedOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [pinnedOpen]);
   const [fileSearchQuery, setFileSearchQuery] = useState("");
   const [outlineSearchQuery, setOutlineSearchQuery] = useState("");
   const [searchCollapsed, setSearchCollapsed] = useState<Set<string>>(() => new Set());
@@ -408,7 +451,7 @@ export default function Sidebar({
       return;
     }
     const { files, dirs } = countTree(entry);
-    showTip({ title: entry.name, lines: [`${files} 个文件 · ${dirs} 个文件夹`], anchor, side: "right" });
+    showTip({ title: entry.name, lines: [`${files} 个文件 | ${dirs} 个文件夹`], anchor, side: "right" });
   };
   // 只在「设置异步加载完成」时应用一次初始宽度；用户已开始拖动则不再覆盖
   const appliedWidthRef = useRef(false);
@@ -469,6 +512,132 @@ export default function Sidebar({
     }
   };
 
+  const handleStartDrag = (e: React.PointerEvent, entry: FileEntry) => {
+    if (e.button !== 0 || renaming) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+    let latestDropDir: string | null = null;
+    let expandTimer: number | null = null;
+    let pendingExpandDir: string | null = null;
+
+    const normPath = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const srcNorm = normPath(entry.path);
+    const parentNorm = srcNorm.slice(0, Math.max(0, srcNorm.lastIndexOf("/")));
+
+    const canDropInto = (targetDir: string) => {
+      const dirNorm = normPath(targetDir);
+      if (dirNorm === parentNorm) return false;
+      if (entry.isDir && (dirNorm === srcNorm || dirNorm.startsWith(`${srcNorm}/`))) {
+        return false;
+      }
+      return true;
+    };
+
+    const clearExpandTimer = () => {
+      if (expandTimer !== null) {
+        window.clearTimeout(expandTimer);
+        expandTimer = null;
+      }
+      pendingExpandDir = null;
+    };
+
+    const prevUserSelect = document.body.style.userSelect;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+        active = true;
+        suppressClickRef.current = true;
+        hideTip();
+        document.body.style.userSelect = "none";
+        setDraggingEntry({ path: entry.path, name: entry.name, isDir: entry.isDir });
+      }
+      setDragPos({ x: ev.clientX, y: ev.clientY });
+
+      const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+      const nodeEl = el?.closest<HTMLElement>(".tree-node[data-target-dir]");
+      const hoveredDir = nodeEl?.dataset.dirPath ?? null;
+
+      // 悬停在折叠文件夹上 500ms 自动展开，方便拖入深层子目录
+      if (hoveredDir && canDropInto(hoveredDir)) {
+        if (pendingExpandDir !== hoveredDir) {
+          clearExpandTimer();
+          pendingExpandDir = hoveredDir;
+          expandTimer = window.setTimeout(() => {
+            setExpandedPaths((prev) => {
+              if (prev.has(hoveredDir)) return prev;
+              const next = new Set(prev);
+              next.add(hoveredDir);
+              return next;
+            });
+            expandTimer = null;
+          }, 500);
+        }
+      } else {
+        clearExpandTimer();
+      }
+
+      let candidate: string | null = nodeEl?.dataset.targetDir ?? null;
+      if (!candidate) {
+        const scopeEl = el?.closest<HTMLElement>("[data-scope-dir]");
+        if (scopeEl?.dataset.scopeDir) {
+          candidate = scopeEl.dataset.scopeDir;
+        } else if (el?.closest(".sidebar-tree") && root) {
+          candidate = root.path;
+        }
+      }
+      latestDropDir = candidate && canDropInto(candidate) ? candidate : null;
+      setDropTargetDir(latestDropDir);
+    };
+
+    const cleanup = () => {
+      clearExpandTimer();
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      document.body.style.userSelect = prevUserSelect;
+      setDraggingEntry(null);
+      setDragPos(null);
+      setDropTargetDir(null);
+      dragCleanupRef.current = null;
+      if (active) {
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      }
+    };
+
+    const onEnd = () => {
+      const target = latestDropDir;
+      const wasActive = active;
+      cleanup();
+      if (!wasActive || !target) return;
+      void api
+        .movePath(entry.path, target)
+        .then((nextPath) => {
+          if (nextPath !== entry.path) {
+            onPathRenamed?.(entry.path, nextPath);
+            setExpandedPaths((prev) => {
+              const next = new Set(prev);
+              next.add(target);
+              return next;
+            });
+            onTreeChanged();
+          }
+        })
+        .catch((err) => {
+          onToast(`移动失败：${String(err)}`);
+        });
+    };
+
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  };
+
   const handleNewFile = async (parentPath: string, name: string) => {
     try {
       const p = await api.createTextFile(parentPath, name);
@@ -512,6 +681,28 @@ export default function Sidebar({
     { label: "删除", danger: true, onClick: () => handleDelete(entry) },
   ];
 
+  const isFolderPinned = (path: string) =>
+    pinnedFolders.some(
+      (p) => p.replace(/[\\/]+$/, "").toLowerCase() === path.replace(/[\\/]+$/, "").toLowerCase()
+    );
+
+  const pinMenuItem = (path: string) =>
+    isFolderPinned(path)
+      ? {
+          label: "从快捷访问移除",
+          onClick: () => {
+            onUnpinFolder?.(path);
+            onToast("已从快捷访问移除");
+          },
+        }
+      : {
+          label: "固定到快捷访问",
+          onClick: () => {
+            onPinFolder?.(path);
+            onToast("已固定到快捷访问");
+          },
+        };
+
   const dirMenu = (entry: FileEntry) => [
     { label: "新建文件", onClick: async () => {
         const name = await askPrompt("新文件名：", { defaultValue: "未命名" });
@@ -522,6 +713,7 @@ export default function Sidebar({
         if (name) handleNewDir(entry.path, name);
       } },
     { label: "separator", separator: true, onClick: () => {} },
+    pinMenuItem(entry.path),
     { label: "在资源管理器中显示", onClick: () => onReveal(entry.path) },
     { label: "复制文件夹名", onClick: () => copyName(entry) },
     { label: "复制路径", onClick: () => copyPath(entry) },
@@ -548,6 +740,7 @@ export default function Sidebar({
             },
           },
           { label: "separator", separator: true, onClick: () => {} },
+          pinMenuItem(root.path),
           { label: "在资源管理器中显示", onClick: () => onReveal(root.path) },
           { label: "复制文件夹名", onClick: () => copyName(root) },
           { label: "复制路径", onClick: () => copyPath(root) },
@@ -640,6 +833,10 @@ export default function Sidebar({
                 folderCountMap={folderCountMap}
                 activeWordCount={activeWordCount}
                 onHoverEntry={hoverEntry}
+                draggingPath={draggingEntry?.path ?? null}
+                dropTargetDir={dropTargetDir}
+                onStartDrag={handleStartDrag}
+                suppressClickRef={suppressClickRef}
               />
             ) : (
               <div className="tree-empty">
@@ -670,6 +867,93 @@ export default function Sidebar({
             >
               <IconFolderPlus size={16} stroke={1.8} />
             </button>
+            <button
+              ref={pinnedBtnRef}
+              className={`icon-btn${pinnedOpen ? " active" : ""}`}
+              aria-label="快捷访问"
+              onClick={() => setPinnedOpen((v) => !v)}
+              {...headerTip("快捷访问")}
+            >
+              <IconDatabaseImport size={16} stroke={1.8} />
+            </button>
+            {pinnedOpen && (
+              <div ref={pinnedPopoverRef} className="pinned-folders-popover">
+                <div className="pinned-folders-list">
+                  {pinnedFolders.length > 0 ? (
+                    pinnedFolders.map((p) => {
+                      const folderName = p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+                      const isCurrent =
+                        !!root &&
+                        root.path.replace(/[\\/]+$/, "").toLowerCase() ===
+                          p.replace(/[\\/]+$/, "").toLowerCase();
+                      return (
+                        <div
+                          key={p}
+                          className={`pinned-folder-item${isCurrent ? " active" : ""}`}
+                          title={p}
+                          onClick={() => {
+                            setPinnedOpen(false);
+                            onSelectPinnedFolder?.(p);
+                          }}
+                        >
+                          <IconFolder size={14} stroke={1.8} className="pinned-folder-icon" />
+                          <span className="pinned-folder-name">{folderName}</span>
+                          <button
+                            type="button"
+                            className="pinned-folder-remove"
+                            aria-label="取消固定"
+                            title="取消固定"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUnpinFolder?.(p);
+                            }}
+                          >
+                            <IconX size={12} stroke={2} />
+                          </button>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="pinned-folders-empty">暂无固定文件夹</div>
+                  )}
+                </div>
+                <div className="pinned-folders-footer">
+                  {root &&
+                    !pinnedFolders.some(
+                      (p) =>
+                        p.replace(/[\\/]+$/, "").toLowerCase() ===
+                        root.path.replace(/[\\/]+$/, "").toLowerCase()
+                    ) && (
+                      <button
+                        type="button"
+                        className="pinned-folder-action"
+                        onClick={() => {
+                          onPinFolder?.(root.path);
+                        }}
+                      >
+                        <IconPin size={13} stroke={1.8} />
+                        <span>固定当前文件夹</span>
+                      </button>
+                    )}
+                  <button
+                    type="button"
+                    className="pinned-folder-action"
+                    onClick={async () => {
+                      const picked = await openDialog({
+                        directory: true,
+                        title: "选择要固定的文件夹",
+                      });
+                      if (picked && !Array.isArray(picked)) {
+                        onPinFolder?.(picked);
+                      }
+                    }}
+                  >
+                    <IconPlus size={13} stroke={1.8} />
+                    <span>添加文件夹…</span>
+                  </button>
+                </div>
+              </div>
+            )}
             <button
               className="icon-btn"
               aria-label={allExpanded ? "全部折叠" : "全部展开"}
@@ -787,6 +1071,23 @@ export default function Sidebar({
         onPointerCancel={endResize}
       />
 
+      {draggingEntry && dragPos && (
+        <div
+          className="tree-drag-ghost"
+          style={{ left: dragPos.x + 12, top: dragPos.y + 12 }}
+        >
+          <span>{draggingEntry.name}</span>
+          {dropTargetDir && (
+            <>
+              <IconChevronRight size={13} stroke={1.8} className="tree-drag-arrow" />
+              <span className="tree-drag-target">
+                {dropTargetDir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || dropTargetDir}
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
       {menu && (
         <ContextMenu
           x={menu.x}
@@ -883,6 +1184,10 @@ interface TreeNodeProps {
   folderCountMap: Map<string, number>;
   activeWordCount?: number;
   onHoverEntry: (entry: FileEntry, el: HTMLElement) => void;
+  draggingPath: string | null;
+  dropTargetDir: string | null;
+  onStartDrag: (e: React.PointerEvent, entry: FileEntry) => void;
+  suppressClickRef: React.MutableRefObject<boolean>;
 }
 
 function TreeNode({
@@ -900,26 +1205,47 @@ function TreeNode({
   folderCountMap,
   activeWordCount,
   onHoverEntry,
+  draggingPath,
+  dropTargetDir,
+  onStartDrag,
+  suppressClickRef,
 }: TreeNodeProps) {
   const isDir = entry.isDir;
   const open = isDir && expandedPaths.has(entry.path);
   const isActive = currentPath === entry.path;
   const isRenaming = renaming?.path === entry.path;
+  const isDragging = draggingPath === entry.path;
+  const isDropTarget = isDir && dropTargetDir === entry.path;
 
   const handleClick = () => {
+    if (suppressClickRef.current) return;
     if (isDir) onToggleDir(entry.path);
     else onOpenFile(entry.path, true);
   };
 
   const handleDoubleClick = () => {
+    if (suppressClickRef.current) return;
     if (!isDir) onOpenFile(entry.path, false);
   };
 
+  const parentDir = (() => {
+    const sep = Math.max(entry.path.lastIndexOf("/"), entry.path.lastIndexOf("\\"));
+    return sep > 0 ? entry.path.slice(0, sep) : entry.path;
+  })();
+
   return (
-    <div>
+    <div
+      className={isDropTarget ? "tree-dir-drop-scope" : undefined}
+      data-scope-dir={isDir ? entry.path : undefined}
+    >
       <div
-        className={`tree-node${isActive ? " active" : ""}${isDir ? " dir" : ""}${isRoot ? " root" : ""}`}
+        className={`tree-node${isActive ? " active" : ""}${isDir ? " dir" : ""}${isRoot ? " root" : ""}${isDragging ? " dragging-source" : ""}`}
+        data-dir-path={isDir ? entry.path : undefined}
+        data-target-dir={isDir ? entry.path : parentDir}
         style={{ paddingLeft: 6 }}
+        onPointerDown={(e) => {
+          if (!isRoot && !isRenaming) onStartDrag(e, entry);
+        }}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         onContextMenu={(e) => onContextMenu(e, entry)}
@@ -932,7 +1258,7 @@ function TreeNode({
         <span className="icon">
           {isDir
             ? isRoot
-              ? <IconFolderFilled size={15} />
+              ? <IconFolderUser size={15} stroke={1.8} fill="var(--ui-accent-soft)" />
               : open
                 ? <IconFolderOpen size={15} stroke={1.8} />
                 : <IconFolder size={15} stroke={1.8} />
@@ -1013,6 +1339,10 @@ function TreeNode({
               folderCountMap={folderCountMap}
               activeWordCount={activeWordCount}
               onHoverEntry={onHoverEntry}
+              draggingPath={draggingPath}
+              dropTargetDir={dropTargetDir}
+              onStartDrag={onStartDrag}
+              suppressClickRef={suppressClickRef}
             />
           ))}
         </div>

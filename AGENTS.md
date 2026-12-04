@@ -1,57 +1,62 @@
-# AGENTS.md（麻雀 Sparrow · 桌面版）
+# AGENTS.md（WrenMD · Windows 桌面版）
 
-> macOS + Windows 桌面 Markdown 阅读器 & 编辑器：本地优先、秒开、免费开源、不到 10MB、不需要账号。是 Android 版「麻雀 MD」（`../dong-md-main/`）的桌面兄弟，GitHub 开源仓库名 maoruibin/sparrow。
-> **最后核实：2026-08-30（对照 tauri.conf.json 1.0.7 与最近 commit 8eb4f5f）**
+> Windows 桌面端纯文本 & Markdown 阅读器与编辑器：本地优先、秒开、免费开源、无需账号。基于上游 `maoruibin/sparrow` 演进，GitHub 仓库 `tokangaroo/wrenmd`。
 
-上级规范必读，本文只写麻雀 Sparrow 特化，不重复其内容：
-
-- [`../AGENTS.md`](../AGENTS.md) —— 生态总纲：日志 / 提交纪律 / intent 规范 / 设计规范 / 发版
-- [`../docs/ai-logging-verification.md`](../docs/ai-logging-verification.md) —— AI 日志与验证规范
-- [`design.md`](./design.md) —— 本项目 UI 设计规范（token 以 `src/App.css`、`src/styles/markdown.css` 的 CSS 变量为准，改 UI 前必读）
+UI 设计规范见 [`design.md`](./design.md)（颜色令牌唯一来源为 `src/styles/tokens.css`，排版与界面样式见 `src/App.css`、`src/styles/markdown.css`）。
 
 ## 0. 项目快照
 
 | 维度 | 值 |
 |---|---|
-| 技术栈 | Tauri 2（Rust 后端）+ React 19 + TypeScript + Vite 7 + pnpm；编辑器 CodeMirror 6，预览 markdown-it + mermaid + highlight.js |
-| 应用标识 | `name.gudong.sparrow`（产品名 Sparrow；本地目录沿用旧名 mdlite） |
+| 技术栈 | Tauri 2（Rust 后端）+ React 19 + TypeScript + Vite 7 + pnpm；编辑器 CodeMirror 6，预览 markdown-it + beautiful-mermaid/mermaid + highlight.js，图标 `@tabler/icons-react` |
+| 应用标识 | `com.tokangaroo.wrenmd`（产品名 `WrenMD`，二进制名 `WrenMD.exe`；与上游 Sparrow 完全隔离，不共享安装目录、注册表键或数据目录） |
 | 版本 | 以 `src-tauri/tauri.conf.json` 为准（与 `package.json`、`src-tauri/Cargo.toml` 三处同步 bump） |
-| 平台 | macOS（aarch64 + x86_64 DMG）+ Windows（NSIS 安装包，免管理员） |
+| 平台 | Windows x64（无边框自定义标题栏 + NSIS `currentUser` 免管理员安装） |
 | 分支模型 | main 单分支直接开发；只本地 commit，不自动 push |
-| 数据 | 本地优先：设置 / 日志 / 图床注册表在 `~/.sparrow/`（从旧 `~/.mdlite` 自动迁移），笔记文件本体留在原目录不动 |
+| 数据 | 本地优先：设置 / 日志 / 图床注册表独立存于 `~/.wrenmd/`（绝不读写 `~/.sparrow/` 或 `~/.mdlite/`），笔记文件本体留在原目录不动 |
 | 上下文工具 | graft 代码知识图谱（`graft/`，本地可再生、不入库）——查代码先 `graft ask`，见文末托管块 |
 
 ## 1. 目录地图（核心模块 ★）
 
 ```
 src/                            前端（React）
-├── App.tsx                     ★ 主窗口全部逻辑（约 1500 行：Tab/文档状态/菜单/对话框/搜索/自动保存）
-├── main.tsx                    入口（多窗口：非 main 窗口走独立渲染分支）
+├── App.tsx                     ★ 主窗口全部逻辑（Tab/文档状态/菜单/对话框/搜索/会话恢复/模式同步）
+├── main.tsx                    入口（内置字体注入 + 屏蔽 WebView 默认右键菜单）
+├── types.ts                    前后端共享类型（Settings / OpenDoc / FileEntry / ImageRecord 等）
 ├── components/
-│   ├── MarkdownEditor.tsx      ★ CodeMirror 6 编辑器封装
-│   ├── Sidebar.tsx             目录树 / 最近文件
-│   ├── QuickSwitcher.tsx       Cmd+P 万能打开
-│   ├── SearchPanel.tsx         工作区内容搜索（grep 式）
-│   ├── SettingsView.tsx        设置页（图床 / 日志入口）
-│   └── WindowControls / ContextMenu / GoToLine / ContentWidthPicker / Dialog / Segmented / Toggle / Icon
+│   ├── MarkdownEditor.tsx      ★ CodeMirror 6 编辑器封装（语法高亮/代码底色/缩进参考线/变更行标记/智能列表）
+│   ├── Sidebar.tsx             目录树 / 大纲视图
+│   ├── QuickSwitcher.tsx       Ctrl+P 万能打开（最近文件 / 工作区文件与内容 / 路径）
+│   ├── SearchPanel.tsx         页内查找与替换
+│   ├── SettingsView.tsx        设置弹窗（通用/外观/编辑器/文件/图床/日志/关于）
+│   ├── CsvTable.tsx            CSV/TSV 表格查看与编辑
+│   ├── ImageView.tsx           图片只读缩放与平移视图
+│   ├── UnsupportedView.tsx     不支持格式的占位页
+│   └── WindowControls / ContextMenu / GoToLine / ContentWidthPicker / Dialog / Segmented / Toggle / TooltipLayer
 ├── lib/
 │   ├── tauri.ts                ★ invoke 封装：看这个文件就知道后端有哪些命令
-│   ├── markdown.ts             markdown-it 渲染管线（脚注 / mermaid / highlight）
-│   └── platform.ts / editorLanguages.ts / gotoSymbol.ts
-└── styles/markdown.css         预览排版 token（配合 design.md）
+│   ├── markdown.ts             markdown-it 渲染管线（脚注 / 标题与缩进折叠 / beautiful-mermaid + mermaid / highlight）
+│   ├── modeSync.ts             预览 ↔ 编辑视口锚点双向同步
+│   ├── fileTypes.ts            文件类型识别与 Tabler 图标映射
+│   ├── textEncoding.ts         非 UTF-8 文本兜底解码（UTF-16 / GB18030）
+│   └── csv.ts / editorLanguages.ts / gotoSymbol.ts / platform.ts / theme.ts / tooltip.ts
+└── styles/
+    ├── tokens.css              ★ 颜色令牌唯一来源（亮/暗主题 + 派生公式）
+    └── markdown.css            Markdown 预览排版样式
 
 src-tauri/                      Rust 后端
-├── tauri.conf.json             ★ 应用配置（窗口 1100x760 / 文件关联 md+txt / asset 协议）
-├── tauri.windows.conf.json     Windows 覆盖（无装饰自定义标题栏 + NSIS currentUser 安装）
+├── tauri.conf.json             ★ 应用配置（WrenMD / com.tokangaroo.wrenmd / 无边框窗口 / 文件关联 md+txt+csv / NSIS）
+├── capabilities/default.json   窗口与插件最小权限声明
 └── src/
-    ├── lib.rs                  ★ 全部约 38 个 tauri command（按 `// =====` 分节：文件 IO /
-    │                               图床 S3 上传+images.json 注册表 / 行为日志 / 外部唤起与单实例
-    │                               转发 / macOS「打开方式」冷启动缓冲 / Cmd+P 路径解析+Spotlight /
-    │                               工作区内容搜索）
-    ├── logger.rs               行为日志（~/.sparrow/logs/YYYY-MM-DD.jsonl，单文件 500 条裁 150，留 7 天，绝不 panic）
+    ├── lib.rs                  ★ 全部 30 个 tauri command（文件 IO / 系统字体 / 图床 S3 上传+images.json /
+    │                               行为日志 / 多窗口与单实例转发 / 文件监听 / Ctrl+P 路径解析 /
+    │                               工作区内容搜索 / Win11 最大化按钮贴靠布局输入汇）
+    ├── logger.rs               行为日志（~/.wrenmd/logs/YYYY-MM-DD.jsonl，单文件 500 条裁 150，留 7 天，绝不 panic）
     └── main.rs                 进程入口
 
-docs/                           官网静态页（maoruibin.github.io/sparrow/，含二维码引流 Android 版）
+public/fonts/                   内置字体（MiSans + JetBrainsMapleMono）
+design/logo/                    WrenMD 品牌 Logo 源文件
+sample/demo.md                  本地渲染演示文档
 graft/                          代码知识图谱（gitignore，本地 `graft build` 再生）
 ```
 
@@ -59,26 +64,24 @@ graft/                          代码知识图谱（gitignore，本地 `graft b
 
 - 后端加命令：`lib.rs` 写 `#[tauri::command]` + 注册进 `invoke_handler`，同步补 `src/lib/tauri.ts` 的 `api` 封装。
 - 行为日志统一走 `logger.rs`（旁路、互斥写、按天 JSONL）；前端经 `log_event` 命令落同一条链。
-- 外部唤起链路：Finder 右键「新建」/ 双击关联文件 / argv 经 tauri-plugin-single-instance 转发到已运行实例，前端 `drain_pending_open_file` 消费；改这条链要兼顾冷启动缓冲与热启动转发两条路径。
-- 二进制判定 `is_likely_binary` 有 8KB 边界采样逻辑，改前先读注释；UTF-8 截断判断要兼容 `error_len` 为 None 的情况（踩过坑）。
+- 与上游软件隔离：应用标识 `com.tokangaroo.wrenmd`、产品名 `WrenMD`、数据目录 `~/.wrenmd/`、临时目录 `%TEMP%/wrenmd/` 均与 `maoruibin/sparrow` 完全独立，禁止混用或自动迁移上游数据目录。
+- 二进制判定 `is_likely_binary` 有 8KB 边界采样逻辑，改前先读注释；UTF-8 截断判断需兼容末尾不完整多字节前缀。
 - 版本号三处同步：`package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml`。
 - 大改后跑 `graft build` 刷新图谱（确定性、$0）。
 
 ## 3. 常用命令
 
 ```bash
-pnpm install                    # 首次
-pnpm tauri dev                  # 本地开发（起 vite + Tauri 窗口）
-pnpm build                      # 前端 tsc + vite 构建
-cd src-tauri && cargo check     # 后端快速检查（历次 commit 以此自证）
-pnpm tauri build                # 打安装包（macOS 出 DMG / Windows 出 NSIS）
+pnpm install                                          # 首次安装依赖
+pnpm tauri dev                                        # 本地开发（vite:1430 + Tauri 窗口）
+pnpm build                                            # 前端 tsc + vite 构建
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets  # 后端检查
+pnpm tauri build                                      # 打 Windows x64 NSIS 安装包
 ```
 
 ## 4. 发版 / 分发
 
-- **主渠道：GitHub Releases**（github.com/maoruibin/sparrow）。推 `v*` tag 触发 `.github/workflows/release.yml`，三目标并行构建（mac-arm64 原生 / mac-x64 交叉编译 / windows-x64 NSIS），汇聚成同一份 Release 草稿；macOS 包无证书时自动 ad-hoc 签名兜底。
-- 推 tag 属外向操作，需咕咚明确要求后才 push；本地也可直接 `pnpm tauri build` 出 DMG 手工上传（1.0.7 即本机 aarch64 DMG）。
-- 官网 maoruibin.github.io/sparrow/（源码在本仓库 `docs/`），README 中英双语，与 Android 版互相引流。
+- **主渠道：GitHub Releases**（`github.com/tokangaroo/wrenmd`）。推 `v*` tag 触发 `.github/workflows/release.yml`，构建 Windows x64 NSIS 安装包并上传至 Release 草稿；`workflow_dispatch` 仅构建验证。
 
 <!-- graft:start -->
 ## Graft — repo context graph

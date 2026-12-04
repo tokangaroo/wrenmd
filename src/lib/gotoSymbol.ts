@@ -56,7 +56,7 @@ function declarationNameOnLine(line: string, lang: string): { name: string; inde
   return null;
 }
 
-export function collectDeclarations(doc: string, lang: string): SymbolDef[] {
+function collectDeclarations(doc: string, lang: string): SymbolDef[] {
   const out: SymbolDef[] = [];
   const lines = doc.split("\n");
   let offset = 0;

@@ -70,10 +70,18 @@ import Segmented from "./components/Segmented";
 import ContentWidthPicker from "./components/ContentWidthPicker";
 import TooltipLayer from "./components/TooltipLayer";
 import { hideTip, showTip, tipProps } from "./lib/tooltip";
-import appIcon from "../src-tauri/icons/icon.png";
+import logoTransparent from "../design/logo/wrenmd-transparent.png";
 import { mod, modShift, basename, dirname, samePath, isPathInDir } from "./lib/platform";
 import { languageNameForPath } from "./lib/editorLanguages";
-import { asThemeSetting, isDarkTheme, resolveTheme, type ThemeId, type ThemeSetting } from "./lib/theme";
+import {
+  DEFAULT_COLOR_THEME,
+  applyColorTheme,
+  asThemeSetting,
+  isDarkTheme,
+  resolveTheme,
+  type ThemeId,
+  type ThemeSetting,
+} from "./lib/theme";
 import "./App.css";
 
 type Mode = "read" | "edit";
@@ -275,8 +283,74 @@ function isUnsavedDirty(d: OpenDoc): boolean {
   return d.dirty && (d.path !== null || d.content.trim().length > 0);
 }
 
+function normalizeSlash(p: string): string {
+  return p.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+function isAbsoluteFsPath(p: string): boolean {
+  return /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith("/") || p.startsWith("\\\\");
+}
+
+/** 计算从 fromDir 到 toFile 的相对路径（跨盘符时返回绝对路径） */
+function relativeMarkdownPath(fromDir: string, toFile: string): string {
+  const fromNorm = normalizeSlash(fromDir);
+  const toNorm = normalizeSlash(toFile);
+  const fromDrive = fromNorm.match(/^([a-zA-Z]:)/)?.[1]?.toLowerCase() ?? "";
+  const toDrive = toNorm.match(/^([a-zA-Z]:)/)?.[1]?.toLowerCase() ?? "";
+  if (fromDrive !== toDrive) return toNorm;
+
+  const fromParts = fromNorm.replace(/^[a-zA-Z]:/, "").split("/").filter(Boolean);
+  const toParts = toNorm.replace(/^[a-zA-Z]:/, "").split("/").filter(Boolean);
+  let i = 0;
+  while (
+    i < fromParts.length &&
+    i < toParts.length &&
+    (fromDrive ? fromParts[i].toLowerCase() === toParts[i].toLowerCase() : fromParts[i] === toParts[i])
+  ) {
+    i++;
+  }
+  const ups = Array(fromParts.length - i).fill("..");
+  const rel = [...ups, ...toParts.slice(i)].join("/");
+  return rel || toParts[toParts.length - 1] || toNorm;
+}
+
+/** 按单文件优先策略计算本地图片实际落盘路径与 Markdown 引用路径 */
+function resolveAttachmentTarget(
+  docDir: string,
+  fileName: string,
+  settings: Settings
+): { savedPath: string; markdownSrc: string } {
+  const loc = settings.attachmentLocation ?? "subfolder";
+  const rawFolder = (settings.attachmentFolder ?? "").trim();
+  const cleanRel = rawFolder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const normDocDir = normalizeSlash(docDir);
+
+  let targetDir: string;
+  if (loc === "current") {
+    targetDir = normDocDir;
+  } else if (loc === "custom" && rawFolder) {
+    targetDir = isAbsoluteFsPath(rawFolder)
+      ? normalizeSlash(rawFolder)
+      : normDocDir
+        ? `${normDocDir}/${cleanRel}`
+        : cleanRel;
+  } else {
+    // subfolder（默认：当前文件所在文件夹下指定子文件夹，留空默认 assets）
+    const sub = cleanRel || "assets";
+    targetDir = normDocDir ? `${normDocDir}/${sub}` : sub;
+  }
+
+  const savedPath = targetDir ? `${targetDir}/${fileName}` : fileName;
+  const markdownSrc = normDocDir ? relativeMarkdownPath(normDocDir, savedPath) : savedPath;
+  return { savedPath, markdownSrc };
+}
+
 /** 把另存为文档里的临时图片迁移到目标目录，并把路径改成相对路径 */
-async function relocateTempImages(content: string, targetDir: string): Promise<string> {
+async function relocateTempImages(
+  content: string,
+  targetDir: string,
+  settings: Settings
+): Promise<string> {
   const tempDir = await api.getTempDir();
   const prefix = tempDir.endsWith("/") ? tempDir : `${tempDir}/`;
   if (!content.includes(prefix)) return content;
@@ -291,9 +365,11 @@ async function relocateTempImages(content: string, targetDir: string): Promise<s
     if (!src.startsWith(prefix)) continue;
     const fileName = src.slice(prefix.length).split("/")[0];
     if (!fileName) continue;
-    const assetsDir = `${targetDir}/assets`;
-    const dest = `${assetsDir}/${fileName}`;
-    const rel = `assets/${fileName}`;
+    const { savedPath: dest, markdownSrc: rel } = resolveAttachmentTarget(
+      targetDir,
+      fileName,
+      settings
+    );
     if (!copied.has(src)) {
       try {
         await api.copyFile(src, dest);
@@ -329,7 +405,8 @@ export default function App() {
   const [quickSwitcherPathOnly, setQuickSwitcherPathOnly] = useState(false);
   // Cmd+L 跳转到行
   const [showGoToLine, setShowGoToLine] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
+  const [dragHint, setDragHint] = useState<null | "open-file" | "open-image" | "insert-image">(null);
+  const dragPathsRef = useRef<string[]>([]);
   // 标签拖动排序：被拖标签索引与当前落点索引（null 表示未在拖动）
   const [draggingTabIndex, setDraggingTabIndex] = useState<number | null>(null);
   const [tabDropIndex, setTabDropIndex] = useState<number | null>(null);
@@ -349,8 +426,6 @@ export default function App() {
   const mdRef = useRef<HTMLDivElement>(null);
   // 标题栏文档名：只有被省略号截断时，悬停标题栏才弹出完整路径
   const tbTitleRef = useRef<HTMLDivElement>(null);
-  // 纯文本预览的 <pre>(页内查找在预览模式的高亮容器)
-  const plainViewRef = useRef<HTMLPreElement>(null);
   // 预览/编辑模式切换时待同步定位的视口锚点
   const pendingModeSyncRef = useRef<ModeSyncAnchor | null>(null);
   const savedContentRef = useRef<Record<string, string>>({});
@@ -443,8 +518,8 @@ export default function App() {
     [theme, systemDark]
   );
   const lineNumbersOn = settings.lineNumbers ?? true;
-  const foldHeading = settings.foldHeading ?? settings.foldable ?? true;
-  const foldIndent = settings.foldIndent ?? settings.foldable ?? true;
+  const foldHeading = settings.foldHeading ?? true;
+  const foldIndent = settings.foldIndent ?? true;
   const indentGuides = settings.indentGuides ?? true;
   const savedValue = active
     ? active.dirty
@@ -473,9 +548,8 @@ export default function App() {
     return filterWorkspaceTree(root, fileFilter, matchers);
   }, [root, fileFilter, ignoredFiles]);
   const editorWrap = settings.editorWrap ?? true;
-  const codeWrap = settings.codeWrap ?? settings.plainTextWrap ?? false;
+  const codeWrap = settings.codeWrap ?? false;
   const contentWidth = settings.contentWidth ?? "normal";
-  const markdownFont = settings.markdownFont ?? "mono";
   const editorLanguage = kind === "md" ? "md" : (languageNameForPath(currentPath) ?? "text");
 
   /** csv/tsv 在阅读与编辑模式下默认使用表格视图，编辑模式可切换为源码视图 */
@@ -744,31 +818,64 @@ export default function App() {
     };
   }, [flushSettingsToDisk]);
 
+  const [customThemes, setCustomThemes] = useState<import("./types").ColorTheme[]>([]);
+  const reloadCustomThemes = useCallback(() => {
+    api
+      .listCustomThemes()
+      .then(setCustomThemes)
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    reloadCustomThemes();
+  }, [reloadCustomThemes]);
+
+  const allColorThemes = useMemo(
+    () => [DEFAULT_COLOR_THEME, ...customThemes],
+    [customThemes]
+  );
+
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme;
-  }, [resolvedTheme]);
+    const activeId = settings.colorTheme ?? "default";
+    const found = allColorThemes.find((t) => t.id === activeId) ?? DEFAULT_COLOR_THEME;
+    applyColorTheme(found, resolvedTheme);
+  }, [resolvedTheme, settings.colorTheme, allColorThemes]);
 
   useEffect(() => {
     const quoteFont = (name: string) => `"${name.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
     const root = document.documentElement.style;
     const sansBase = '"MiSans", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
-    const monoBase = '"JetBrainsMapleMono", "Segoe UI Emoji", "Noto Color Emoji", monospace';
+    const monoBase = '"JetBrains Maple Mono", "Segoe UI Emoji", "Noto Color Emoji", monospace';
     const uiFontStack = settings.uiFont ? `${quoteFont(settings.uiFont)}, ${sansBase}` : sansBase;
-    const monoFontStack = settings.monoFont ? `${quoteFont(settings.monoFont)}, ${monoBase}` : monoBase;
-    const bodyFontStack = settings.bodyFont
-      ? `${quoteFont(settings.bodyFont)}, ${uiFontStack}`
-      : (settings.markdownFont ?? "mono") === "sans"
-        ? uiFontStack
-        : monoFontStack;
+    const codeFontStack = settings.codeFont ? `${quoteFont(settings.codeFont)}, ${monoBase}` : monoBase;
+    const editorFontStack = settings.editorFont ? `${quoteFont(settings.editorFont)}, ${monoBase}` : monoBase;
+    const plainTextFontStack = settings.plainTextFont ? `${quoteFont(settings.plainTextFont)}, ${monoBase}` : monoBase;
+    const bodyFontStack = settings.bodyFont ? `${quoteFont(settings.bodyFont)}, ${uiFontStack}` : monoBase;
     const size =
       typeof settings.fontSize === "number" && Number.isFinite(settings.fontSize)
         ? Math.round(Math.min(Math.max(settings.fontSize, 12), 24))
         : 14;
     root.setProperty("--font-sans", uiFontStack);
-    root.setProperty("--font-mono", monoFontStack);
+    root.setProperty("--font-mono", monoBase);
+    root.setProperty("--font-code", codeFontStack);
+    root.setProperty("--font-editor", editorFontStack);
+    root.setProperty("--font-plain-text", plainTextFontStack);
     root.setProperty("--font-body", bodyFontStack);
+    const tableSize =
+      typeof settings.tableFontSize === "number" && Number.isFinite(settings.tableFontSize)
+        ? Math.round(Math.min(Math.max(settings.tableFontSize, 12), 24))
+        : 13;
     root.setProperty("--content-font-size", `${size}px`);
-  }, [settings.uiFont, settings.bodyFont, settings.monoFont, settings.markdownFont, settings.fontSize]);
+    root.setProperty("--table-font-size", `${tableSize}px`);
+  }, [
+    settings.uiFont,
+    settings.bodyFont,
+    settings.codeFont,
+    settings.editorFont,
+    settings.plainTextFont,
+    settings.fontSize,
+    settings.tableFontSize,
+  ]);
 
   useEffect(() => {
     if (!activeId) return;
@@ -957,48 +1064,56 @@ export default function App() {
     [showToast]
   );
 
+  const persistImageData = useCallback(
+    async (base64: string, mime: string, name: string): Promise<string> => {
+      const currentPath = currentPathRef.current;
+      const imageHost = settingsRef.current.imageHost;
+
+      if (imageHost?.enabled) {
+        void api.logEvent(
+          "image.upload.start",
+          { file: name, provider: imageHost.provider || "s3" },
+          currentPath
+        );
+        const record = await api.uploadImage(base64, mime, name, currentPath);
+        void api.logEvent("image.upload.ok", { file: name, url: record.url }, currentPath);
+        return `![](${record.url})`;
+      }
+
+      void api.logEvent("image.saveLocal", { file: name, reason: "图床未启用" }, currentPath);
+      let savedPath: string;
+      let markdownSrc: string;
+      if (currentPath) {
+        const sep = Math.max(currentPath.lastIndexOf("/"), currentPath.lastIndexOf("\\"));
+        const dir = sep < 0 ? "" : sep === 0 ? "/" : currentPath.slice(0, sep);
+        const resolved = resolveAttachmentTarget(dir, name, settingsRef.current);
+        savedPath = resolved.savedPath;
+        markdownSrc = resolved.markdownSrc;
+      } else {
+        const tempDir = await api.getTempDir();
+        savedPath = `${tempDir}/${name}`;
+        markdownSrc = savedPath;
+      }
+
+      await api.writeBinaryFile(savedPath, base64);
+      void api.logEvent("image.saveLocal.ok", { file: name, src: markdownSrc }, currentPath);
+      return `![](${markdownSrc})`;
+    },
+    []
+  );
+
   const pasteImage = useCallback(
     async (file: File): Promise<string | null> => {
       const currentPath = currentPathRef.current;
       const name = makeImageName(file.type || "image/png");
       const mime = file.type || "image/png";
-      const imageHost = settingsRef.current.imageHost;
 
       // 链路埋点：粘贴捕获（写行为日志，设置页可查）
       void api.logEvent("image.paste", { file: name, mime, size: file.size }, currentPath);
 
       try {
         const base64 = await blobToBase64(file);
-
-        if (imageHost?.enabled) {
-          void api.logEvent(
-            "image.upload.start",
-            { file: name, endpoint: imageHost.endpoint, bucket: imageHost.bucket, prefix: imageHost.prefix },
-            currentPath
-          );
-          const record = await api.uploadImageToS3(base64, mime, name, currentPath);
-          void api.logEvent("image.upload.ok", { file: name, url: record.url }, currentPath);
-          return `![](${record.url})`;
-        }
-
-        void api.logEvent("image.saveLocal", { file: name, reason: "图床未启用" }, currentPath);
-        let savedPath: string;
-        let markdownSrc: string;
-        if (currentPath) {
-          const sep = Math.max(currentPath.lastIndexOf("/"), currentPath.lastIndexOf("\\"));
-          const dir = sep < 0 ? "" : sep === 0 ? "/" : currentPath.slice(0, sep);
-          const assetsDir = dir === "/" ? "/assets" : dir ? `${dir}/assets` : "assets";
-          savedPath = `${assetsDir}/${name}`;
-          markdownSrc = `assets/${name}`;
-        } else {
-          const tempDir = await api.getTempDir();
-          savedPath = `${tempDir}/${name}`;
-          markdownSrc = savedPath;
-        }
-
-        await api.writeBinaryFile(savedPath, base64);
-        void api.logEvent("image.saveLocal.ok", { file: name, src: markdownSrc }, currentPath);
-        return `![](${markdownSrc})`;
+        return await persistImageData(base64, mime, name);
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         void api.logEvent("image.paste.error", { file: name, err: msg }, currentPath);
@@ -1007,7 +1122,62 @@ export default function App() {
         return null;
       }
     },
-    [showToast]
+    [persistImageData, showToast]
+  );
+
+  const insertDroppedImages = useCallback(
+    async (paths: string[], position?: { x: number; y: number }) => {
+      const view = editorViewRef.current;
+      if (!view) return;
+
+      const mimeByExt: Record<string, string> = {
+        png: "image/png",
+        jpg: "image/jpeg",
+        jpeg: "image/jpeg",
+        gif: "image/gif",
+        webp: "image/webp",
+        svg: "image/svg+xml",
+        bmp: "image/bmp",
+        ico: "image/x-icon",
+        avif: "image/avif",
+      };
+
+      const snippets: string[] = [];
+      for (const filePath of paths) {
+        const ext = filePath.split(".").pop()?.toLowerCase() ?? "png";
+        const mime = mimeByExt[ext] ?? "image/png";
+        const name = makeImageName(mime);
+        try {
+          const base64 = await api.readFileBase64(filePath);
+          const md = await persistImageData(base64, mime, name);
+          snippets.push(md);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          showToast(`插入图片失败：${msg.slice(0, 60)}`);
+        }
+      }
+      if (snippets.length === 0) return;
+
+      const insertText = snippets.join("\n");
+      const currentView = editorViewRef.current;
+      if (!currentView) return;
+      let anchor = currentView.state.selection.main.from;
+      let head = currentView.state.selection.main.to;
+      if (position) {
+        const dpr = window.devicePixelRatio || 1;
+        const pos = currentView.posAtCoords({ x: position.x / dpr, y: position.y / dpr });
+        if (pos !== null) {
+          anchor = pos;
+          head = pos;
+        }
+      }
+      currentView.dispatch({
+        changes: { from: anchor, to: head, insert: insertText },
+        selection: { anchor: anchor + insertText.length },
+      });
+      currentView.focus();
+    },
+    [persistImageData, showToast]
   );
 
   // 设置页变更：持久化 + 同步派生 state（主题需同步 resolvedTheme）
@@ -1496,7 +1666,11 @@ export default function App() {
       const latestBeforeWrite = docsRef.current.find((d) => d.id === docId);
       if (!latestBeforeWrite) return false;
       try {
-        const contentToWrite = await relocateTempImages(latestBeforeWrite.content, dirname(target));
+        const contentToWrite = await relocateTempImages(
+          latestBeforeWrite.content,
+          dirname(target),
+          settingsRef.current
+        );
         await api.writeTextFile(target, contentToWrite);
         const newId = target;
         const nextKind = kindFromPath(newId);
@@ -1821,18 +1995,6 @@ export default function App() {
           if (scrollEl && host) {
             anchor = capturePreviewAnchor(scrollEl, host, docId);
           }
-        } else if (kind === "text" && plainViewRef.current) {
-          const el = plainViewRef.current.parentElement;
-          if (el) {
-            if (el.scrollTop <= 4) {
-              anchor = { docId, line: 1, viewportOffset: 32, atTop: true };
-            } else {
-              const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
-              const totalLines = Math.max(1, contentRef.current.split("\n").length);
-              const line = Math.max(1, 1 + (el.scrollTop / maxScroll) * (totalLines - 1));
-              anchor = { docId, line, viewportOffset: 32 };
-            }
-          }
         }
       } else {
         // 代码文件 read/edit 共用同一个已挂载 CodeMirror 实例，滚动位置天然保留，无需二次定位
@@ -1985,25 +2147,6 @@ export default function App() {
     [mode]
   );
 
-  // 切换到纯文本 <pre> 阅读模式时的兜底定位
-  useEffect(() => {
-    const pending = pendingModeSyncRef.current;
-    if (!pending || pending.docId !== activeId) return;
-    if (mode === "read" && kind === "text" && plainViewRef.current) {
-      pendingModeSyncRef.current = null;
-      const el = plainViewRef.current.parentElement;
-      if (el) {
-        if (pending.atTop || pending.line <= 1) {
-          el.scrollTop = 0;
-        } else {
-          const totalLines = Math.max(1, contentRef.current.split("\n").length);
-          const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-          el.scrollTop = Math.round(((pending.line - 1) / Math.max(1, totalLines - 1)) * maxScroll);
-        }
-      }
-    }
-  }, [mode, kind, activeId]);
-
   // 预览视图：选区变化或点击标题/段落时同步左侧大纲选中项
   const syncOutlineFromNode = useCallback((node: Node | null) => {
     const host = mdRef.current;
@@ -2082,41 +2225,62 @@ export default function App() {
     };
   }, [kind, mode, html, activeId]);
 
-  // 拖拽：文件夹→侧边栏树；单文件→开 Tab
+  const canInsertImageRef = useRef(false);
+  canInsertImageRef.current = Boolean(active && kind === "md" && mode === "edit");
+
+  // 拖拽：编辑模式下把图片拖入编辑区→插入图片；其余落点或非图片→打开文件夹/新开 Tab
   useEffect(() => {
+    const isPointInEditor = (pos?: { x: number; y: number }): boolean => {
+      const view = editorViewRef.current;
+      if (!view || !pos) return false;
+      const dpr = window.devicePixelRatio || 1;
+      const cx = pos.x / dpr;
+      const cy = pos.y / dpr;
+      const rect = view.dom.getBoundingClientRect();
+      return cx >= rect.left && cx <= rect.right && cy >= rect.top && cy <= rect.bottom;
+    };
+
+    const resolveHint = (
+      paths: string[],
+      pos?: { x: number; y: number }
+    ): "open-file" | "open-image" | "insert-image" => {
+      const allImages = paths.length > 0 && paths.every((p) => isImagePath(p));
+      if (allImages) {
+        return canInsertImageRef.current && isPointInEditor(pos) ? "insert-image" : "open-image";
+      }
+      return "open-file";
+    };
+
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
-      if (event.payload.type === "over") {
-        setDragOver(true);
+      if (event.payload.type === "enter") {
+        dragPathsRef.current = event.payload.paths;
+        setDragHint(resolveHint(event.payload.paths, event.payload.position));
+      } else if (event.payload.type === "over") {
+        setDragHint(resolveHint(dragPathsRef.current, event.payload.position));
       } else if (event.payload.type === "drop") {
-        setDragOver(false);
-        const path = event.payload.paths[0];
-        if (!path) return;
+        const paths = event.payload.paths;
+        const pos = event.payload.position;
+        dragPathsRef.current = [];
+        setDragHint(null);
+        if (!paths.length) return;
+        const allImages = paths.every((p) => isImagePath(p));
+        if (allImages && canInsertImageRef.current && isPointInEditor(pos)) {
+          void insertDroppedImages(paths, pos);
+          return;
+        }
+        const path = paths[0];
         openFolder(path).then((ok) => {
           if (!ok) void openPath(path);
         });
       } else if (event.payload.type === "leave") {
-        setDragOver(false);
+        dragPathsRef.current = [];
+        setDragHint(null);
       }
     });
     return () => {
       unlisten.then((fn) => fn());
     };
-  }, [openFolder, openPath]);
-
-  // 系统菜单「Markdown → 设置…」事件
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let cancelled = false;
-    (async () => {
-      unlisten = await listen("open-settings", () => {
-        if (!cancelled) setShowSettings(true);
-      });
-    })();
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, []);
+  }, [openFolder, openPath, insertDroppedImages]);
 
   // 外部唤起：双击关联文件（单实例转发 open-file-request）
   useEffect(() => {
@@ -2482,6 +2646,67 @@ export default function App() {
       return;
     }
 
+    // Markdown 预览模式：在图片上右键时显示图片文件级菜单
+    const clickedImg = (e.target as HTMLElement).closest(".markdown-body img") as HTMLImageElement | null;
+    if (clickedImg) {
+      const absPath = clickedImg.dataset.abs || "";
+      const origSrc = clickedImg.dataset.orig || clickedImg.getAttribute("src") || "";
+      if (absPath) {
+        setMenu({
+          x: e.clientX,
+          y: e.clientY,
+          items: [
+            {
+              label: "复制文件路径",
+              onClick: () => {
+                void navigator.clipboard
+                  .writeText(absPath)
+                  .then(() => showToast("已复制路径"))
+                  .catch(() => showToast("复制失败"));
+              },
+            },
+            {
+              label: "在文件夹中显示",
+              onClick: () => revealInFinder(absPath),
+            },
+            {
+              label: "查看属性",
+              onClick: () => {
+                void api.showFileProperties(absPath).catch((err) => showToast(String(err)));
+              },
+            },
+          ],
+        });
+        return;
+      }
+      if (/^https?:\/\//i.test(origSrc)) {
+        setMenu({
+          x: e.clientX,
+          y: e.clientY,
+          items: [
+            {
+              label: "复制图片链接",
+              onClick: () => {
+                void navigator.clipboard
+                  .writeText(origSrc)
+                  .then(() => showToast("已复制图片链接"))
+                  .catch(() => showToast("复制失败"));
+              },
+            },
+            {
+              label: "在浏览器中打开",
+              onClick: () => {
+                void import("@tauri-apps/plugin-opener")
+                  .then(({ openUrl }) => openUrl(origSrc))
+                  .catch(() => showToast("无法打开链接"));
+              },
+            },
+          ],
+        });
+        return;
+      }
+    }
+
     // 预览模式：有跨块选区时取选区首尾所在行(范围地址)；否则取点击位置的块行
     const lineOfNode = (node: Node | null): number | null => {
       const el =
@@ -2749,7 +2974,18 @@ export default function App() {
   };
 
   return (
-    <div className={`app${dragOver ? " dragging" : ""}`}>
+    <div className={`app${dragHint ? " dragging" : ""}`}>
+      {dragHint && (
+        <div className="drag-drop-badge">
+          {dragHint === "insert-image"
+            ? settings.imageHost?.enabled
+              ? "松开以上传并插入图片"
+              : "松开以插入图片到文档"
+            : dragHint === "open-image"
+              ? "松开以打开图片"
+              : "松开以打开文件"}
+        </div>
+      )}
       {/* 窗口级标题栏：左侧文档名 + 右侧按钮与自绘窗口控制键 */}
       <div
         className="titlebar"
@@ -2785,7 +3021,27 @@ export default function App() {
           }
         }}
       >
-        <img className="tb-app-icon" src={appIcon} alt="" draggable={false} />
+        <svg
+          className="tb-app-icon"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="wrenmd-tb-grad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#f59e0b" />
+              <stop offset="100%" stopColor="#b45309" />
+            </linearGradient>
+          </defs>
+          <rect width="24" height="24" rx="6" fill="url(#wrenmd-tb-grad)" />
+          <path
+            d="M5.5 8.5 L8.8 15.8 L12 10.2 L15.2 15.8 L18.5 8.5"
+            fill="none"
+            stroke="#ffffff"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
         <div className="tb-title" ref={tbTitleRef}>
           {headerLabel}
         </div>
@@ -2834,6 +3090,18 @@ export default function App() {
             onOpenFile={(p, preview) => void openPath(p, true, preview ?? false)}
             onOpenDir={() => void openFolder()}
             onCloseDir={closeFolder}
+            pinnedFolders={settings.pinnedFolders ?? []}
+            onSelectPinnedFolder={(p) => void openFolder(p)}
+            onPinFolder={(p) => {
+              const cur = settings.pinnedFolders ?? [];
+              if (!cur.some((x) => samePath(x, p))) {
+                updateSettings({ pinnedFolders: [...cur, p] });
+              }
+            }}
+            onUnpinFolder={(p) => {
+              const cur = settings.pinnedFolders ?? [];
+              updateSettings({ pinnedFolders: cur.filter((x) => !samePath(x, p)) });
+            }}
             onRefresh={refreshTree}
             onTreeChanged={refreshTree}
             onPathRenamed={syncRenamedPath}
@@ -3031,7 +3299,6 @@ export default function App() {
                   <>
                     {csvToggle && mode === "edit" && (
                       <div className="csv-source-bar">
-                        <span>源码编辑模式（{ext(currentPath!).toUpperCase()}）</span>
                         <Segmented<"table" | "source">
                           value={csvEditMode}
                           onChange={setCsvEditMode}
@@ -3044,6 +3311,7 @@ export default function App() {
                     )}
                     <MarkdownEditor
                       key={active.id}
+                      className="plain-text"
                       value={content}
                     language={editorLanguage}
                     editorRef={editorViewRef}
@@ -3066,8 +3334,8 @@ export default function App() {
                 <div key={active.id} className="content-scroll" ref={contentScrollRef}>
                   <div
                     className={`md-container markdown-body${isDarkTheme(resolvedTheme) ? " dark" : ""}${
-                      markdownFont === "sans" ? " font-sans" : ""
-                    }${codeWrap ? " code-wrap" : ""}${indentGuides ? " indent-guides" : ""}`}
+                      codeWrap ? " code-wrap" : ""
+                    }${indentGuides ? " indent-guides" : ""}`}
                     ref={mdRef}
                     onClick={(e) => syncOutlineFromNode(e.target as Node)}
                     dangerouslySetInnerHTML={htmlObj}
@@ -3118,7 +3386,7 @@ export default function App() {
               <SearchPanel
                 key={searchPanel.seq}
                 viewRef={editorViewRef}
-                previewRef={mode === "read" && kind === "text" ? plainViewRef : mdRef}
+                previewRef={mdRef}
                 isRead={mode === "read"}
                 useEditor={isCodeMirrorView}
                 content={content}
@@ -3144,7 +3412,6 @@ export default function App() {
                 wordCount={wordCount}
                 charCount={charCount}
                 mdRef={mdRef}
-                plainViewRef={plainViewRef}
                 setEditorSelectedRef={setEditorSelectedRef}
               />
             )}
@@ -3235,6 +3502,8 @@ export default function App() {
       {showSettings && (
         <SettingsView
           settings={settings}
+          colorThemes={allColorThemes}
+          onReloadThemes={reloadCustomThemes}
           onChange={updateSettings}
           onClose={() => setShowSettings(false)}
           onClearRecent={() => void clearRecentFiles()}
@@ -3277,11 +3546,15 @@ function WelcomeScreen({
   const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
   return (
     <div className="welcome" data-tauri-drag-region>
-      <svg className="welcome-wing" viewBox="0 0 120 64" aria-hidden="true">
-        <path d="M6 46 Q 34 8, 60 40 Q 86 8, 114 46" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-      <div className="welcome-logo">WrenMD</div>
-      <div className="welcome-tag">轻巧的纯文本编辑器，支持 Markdown</div>
+      <div className="welcome-brand">
+        <img className="welcome-brand-icon" src={logoTransparent} alt="" draggable={false} />
+        <div className="welcome-brand-text">
+          <div className="welcome-brand-title">
+            Wren<span>MD</span>
+          </div>
+          <div className="welcome-brand-sub">轻巧的Markdown编辑器</div>
+        </div>
+      </div>
       <div className="welcome-actions">
         <button className="welcome-btn primary" onClick={onNewFile}>
           <IconPlus size={15} />
@@ -3313,12 +3586,10 @@ function WelcomeScreen({
                   setMenu({ x: e.clientX, y: e.clientY, path: p });
                 }}
               >
-                {ext(p)
-                  ? (() => {
-                      const RecentIcon = fileIcon(basename(p));
-                      return <RecentIcon size={14} />;
-                    })()
-                  : <IconFolder size={14} style={{ color: "var(--ui-accent)" }} />}
+                {(() => {
+                  const RecentIcon = fileIcon(basename(p));
+                  return <RecentIcon size={14} />;
+                })()}
                 <span className="welcome-recent-name">{basename(p)}</span>
                 <span className="welcome-recent-path">{p}</span>
               </button>
@@ -3371,7 +3642,6 @@ function FloatingStats({
   wordCount,
   charCount,
   mdRef,
-  plainViewRef,
   setEditorSelectedRef,
 }: {
   docId: string;
@@ -3380,7 +3650,6 @@ function FloatingStats({
   wordCount: number;
   charCount: number;
   mdRef: { current: HTMLDivElement | null };
-  plainViewRef: { current: HTMLPreElement | null };
   setEditorSelectedRef: { current: ((n: number) => void) | null };
 }) {
   const [selectedChars, setSelectedChars] = useState(0);
@@ -3398,7 +3667,7 @@ function FloatingStats({
     setSelectedChars(0);
     if (mode !== "read") return;
     const onSel = () => {
-      const container = mdRef.current ?? plainViewRef.current;
+      const container = mdRef.current;
       // 代码文件在预览态由 CodeMirror（readOnly）渲染，交由 onSelectionChange 统计，不让全局 selectionchange 清零
       if (!container) return;
       const sel = window.getSelection();
@@ -3414,7 +3683,7 @@ function FloatingStats({
     };
     document.addEventListener("selectionchange", onSel);
     return () => document.removeEventListener("selectionchange", onSel);
-  }, [docId, mode, mdRef, plainViewRef]);
+  }, [docId, mode, mdRef]);
 
   return (
     <div className="floating-stats">

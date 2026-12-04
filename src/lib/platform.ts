@@ -26,12 +26,12 @@ export function dirname(p: string): string {
 }
 
 /** 路径归一化为 / 分隔（供图片相对路径解析等场景） */
-export function toPosix(p: string): string {
+function toPosix(p: string): string {
   return p.replace(/\\/g, "/");
 }
 
 /** 路径比较用归一化键：统一分隔符并忽略大小写 */
-export function pathKey(p: string): string {
+function pathKey(p: string): string {
   return toPosix(p).toLowerCase();
 }
 

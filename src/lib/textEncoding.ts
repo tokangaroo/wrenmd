@@ -11,7 +11,7 @@ export interface DecodedText {
 }
 
 /** 依次尝试 UTF-8 → 带 BOM 的 UTF-16 → GB18030；含 NUL 或全都失败时返回 null（视为二进制） */
-export function decodeTextBytes(bytes: Uint8Array): DecodedText | null {
+function decodeTextBytes(bytes: Uint8Array): DecodedText | null {
   const head = bytes.subarray(0, 8192);
   if (head.includes(0)) return null;
   const tryDecode = (label: string) => {

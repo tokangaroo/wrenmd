@@ -1,6 +1,6 @@
 //! 行为日志：旁路记录用户操作。
 //!
-//! 按天归档：`~/.sparrow/logs/YYYY-MM-DD.jsonl`，每天一个文件，
+//! 按天归档：`~/.wrenmd/logs/YYYY-MM-DD.jsonl`，每天一个文件，
 //! 单个文件最多 `MAX_ENTRIES` 条，超过裁掉最旧的；只保留最近 `KEEP_DAYS` 天，
 //! 更早的文件在写入时顺带清理。任何错误只 eprintln，绝不 panic、绝不阻塞、
 //! 绝不影响业务逻辑。
@@ -25,17 +25,17 @@ static LOG_MUTEX: Mutex<()> = Mutex::new(());
 /// 会话 ID（每次进程启动生成一次）
 static SID: OnceLock<String> = OnceLock::new();
 
-/// 数据目录：`~/.sparrow`（复用主程序的 home_dir 与 SETTINGS_DIR）
+/// 数据目录：`~/.wrenmd`（复用主程序的 home_dir 与 SETTINGS_DIR）
 pub fn data_dir() -> Option<PathBuf> {
     Some(crate::home_dir().join(crate::SETTINGS_DIR))
 }
 
-/// 日志目录：`~/.sparrow/logs`
+/// 日志目录：`~/.wrenmd/logs`
 pub fn logs_dir() -> Option<PathBuf> {
     data_dir().map(|d| d.join("logs"))
 }
 
-/// 当天日志文件：`~/.sparrow/logs/YYYY-MM-DD.jsonl`
+/// 当天日志文件：`~/.wrenmd/logs/YYYY-MM-DD.jsonl`
 pub fn log_path() -> Option<PathBuf> {
     logs_dir().map(|d| d.join(today_file_name()))
 }
@@ -224,6 +224,48 @@ pub fn log_app_start(dev: bool, restored: usize) {
     );
 }
 
+/// 设置页展示用：保留天数 / 单文件上限
+pub fn keep_days() -> u64 {
+    KEEP_DAYS
+}
+pub fn max_entries() -> usize {
+    MAX_ENTRIES
+}
+
+/// 清除全部日志：删除 logs 目录下所有 .jsonl（保留目录本身）。
+/// 调用方（clear_logs command）会在清除后落一条留痕记录。
+pub fn clear_logs() -> Result<(), String> {
+    let _guard = LOG_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(dir) = logs_dir() else {
+        return Err("无法定位日志目录".to_string());
+    };
+    if !dir.exists() {
+        return Ok(());
+    }
+    let entries = fs::read_dir(&dir).map_err(|e| format!("读取日志目录失败: {e}"))?;
+    for entry in entries {
+        let path = entry.map_err(|e| format!("读取日志目录失败: {e}"))?.path();
+        if path.extension().is_some_and(|e| e == "jsonl") {
+            fs::remove_file(&path).map_err(|e| format!("删除日志失败: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// 读取今天日志文件末尾 N 条（按行取，保持 JSONL 完整行）
+pub fn read_recent(limit: usize) -> Result<String, String> {
+    let Some(path) = log_path() else {
+        return Err("无法定位日志目录".to_string());
+    };
+    if !path.exists() {
+        return Ok(String::new());
+    }
+    let content = std::fs::read_to_string(&path).map_err(|e| format!("读取日志失败: {e}"))?;
+    let lines: Vec<&str> = content.lines().collect();
+    let tail: Vec<&str> = lines.iter().rev().take(limit).rev().copied().collect();
+    Ok(tail.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,12 +277,12 @@ mod tests {
     struct TempHome;
     impl Drop for TempHome {
         fn drop(&mut self) {
-            let _ = env::remove_var("HOME");
+            env::remove_var("HOME");
         }
     }
     fn with_temp_home() -> TempHome {
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!("sparrow-log-test-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("wrenmd-log-test-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         env::set_var("HOME", &dir);
@@ -287,7 +329,7 @@ mod tests {
         // 4. 按天归档：文件名 YYYY-MM-DD.jsonl，且 log_path 落在 logs 目录
         assert!(today_file_name().ends_with(".jsonl"));
         assert_eq!(today_file_name().len(), "2026-08-11.jsonl".len());
-        assert!(path.to_string_lossy().contains("/logs/"));
+        assert!(path.components().any(|c| c.as_os_str() == "logs"));
 
         // 5. read_recent 取末尾 N 条（此时文件里是 file.read + image.upload）
         let recent = read_recent(1).unwrap();
@@ -319,46 +361,4 @@ mod tests {
         // 今天的文件不被误删
         assert!(path.exists());
     }
-}
-
-/// 设置页展示用：保留天数 / 单文件上限
-pub fn keep_days() -> u64 {
-    KEEP_DAYS
-}
-pub fn max_entries() -> usize {
-    MAX_ENTRIES
-}
-
-/// 清除全部日志：删除 logs 目录下所有 .jsonl（保留目录本身）。
-/// 调用方（clear_logs command）会在清除后落一条留痕记录。
-pub fn clear_logs() -> Result<(), String> {
-    let _guard = LOG_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
-    let Some(dir) = logs_dir() else {
-        return Err("无法定位日志目录".to_string());
-    };
-    if !dir.exists() {
-        return Ok(());
-    }
-    let entries = fs::read_dir(&dir).map_err(|e| format!("读取日志目录失败: {e}"))?;
-    for entry in entries {
-        let path = entry.map_err(|e| format!("读取日志目录失败: {e}"))?.path();
-        if path.extension().map_or(false, |e| e == "jsonl") {
-            fs::remove_file(&path).map_err(|e| format!("删除日志失败: {e}"))?;
-        }
-    }
-    Ok(())
-}
-
-/// 读取今天日志文件末尾 N 条（按行取，保持 JSONL 完整行）
-pub fn read_recent(limit: usize) -> Result<String, String> {
-    let Some(path) = log_path() else {
-        return Err("无法定位日志目录".to_string());
-    };
-    if !path.exists() {
-        return Ok(String::new());
-    }
-    let content = std::fs::read_to_string(&path).map_err(|e| format!("读取日志失败: {e}"))?;
-    let lines: Vec<&str> = content.lines().collect();
-    let tail: Vec<&str> = lines.iter().rev().take(limit).rev().copied().collect();
-    Ok(tail.join("\n"))
 }

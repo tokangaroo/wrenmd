@@ -1,14 +1,13 @@
+mod image_host;
 mod logger;
 
 use base64::{engine::general_purpose, Engine as _};
+use image_host::ImageHostConfig;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use s3::bucket::Bucket;
-use s3::creds::Credentials;
-use s3::region::Region;
 
 pub(crate) const SETTINGS_DIR: &str = ".wrenmd";
 const SETTINGS_FILE: &str = "config.json";
@@ -24,7 +23,7 @@ macro_rules! logged_result {
         let __project = $project;
         let __input = $input;
         let __result = $body;
-        crate::logger::log_result(__op, __project, __input, &__result, __start.elapsed().as_millis());
+        $crate::logger::log_result(__op, __project, __input, &__result, __start.elapsed().as_millis());
         __result
     }};
 }
@@ -38,7 +37,7 @@ macro_rules! logged_value {
         let __project = $project;
         let __input = $input;
         let __result = $body;
-        crate::logger::log_value(__op, __project, __input, &__result, __start.elapsed().as_millis());
+        $crate::logger::log_value(__op, __project, __input, &__result, __start.elapsed().as_millis());
         __result
     }};
 }
@@ -85,6 +84,8 @@ pub struct Settings {
     #[serde(default)]
     recent_files: Vec<String>,
     theme: Option<String>,
+    #[serde(default)]
+    color_theme: Option<String>,
     sidebar_visible: Option<bool>,
     #[serde(default)]
     open_docs: Vec<String>,
@@ -96,23 +97,27 @@ pub struct Settings {
     #[serde(default)]
     workspace_dir: Option<String>,
     #[serde(default)]
-    default_open_mode: Option<String>,
+    pinned_folders: Vec<String>,
     #[serde(default)]
-    plain_text_wrap: Option<bool>,
+    default_open_mode: Option<String>,
     #[serde(default)]
     content_width: Option<String>,
     #[serde(default)]
     content_widths: Option<ContentWidths>,
     #[serde(default)]
-    markdown_font: Option<String>,
-    #[serde(default)]
     ui_font: Option<String>,
     #[serde(default)]
     body_font: Option<String>,
     #[serde(default)]
-    mono_font: Option<String>,
+    code_font: Option<String>,
+    #[serde(default)]
+    editor_font: Option<String>,
+    #[serde(default)]
+    plain_text_font: Option<String>,
     #[serde(default)]
     font_size: Option<u32>,
+    #[serde(default)]
+    table_font_size: Option<u32>,
     #[serde(default)]
     zoom_scale: Option<u32>,
     #[serde(default)]
@@ -120,15 +125,11 @@ pub struct Settings {
     #[serde(default)]
     show_recent_files: Option<bool>,
     #[serde(default)]
-    detect_all_files: Option<bool>,
-    #[serde(default)]
     ignored_files: Vec<String>,
     #[serde(default)]
     folder_count_mode: Option<String>,
     #[serde(default)]
     line_numbers: Option<bool>,
-    #[serde(default)]
-    foldable: Option<bool>,
     #[serde(default)]
     fold_heading: Option<bool>,
     #[serde(default)]
@@ -164,39 +165,11 @@ pub struct Settings {
     #[serde(default)]
     window_maximized: Option<bool>,
     #[serde(default)]
+    attachment_location: Option<String>,
+    #[serde(default)]
+    attachment_folder: Option<String>,
+    #[serde(default)]
     image_host: ImageHostConfig,
-}
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct FileContent {
-    path: String,
-    content: String,
-}
-
-#[derive(Serialize, Deserialize, Default, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct ImageHostConfig {
-    #[serde(default)]
-    enabled: bool,
-    #[serde(default)]
-    provider: String,
-    #[serde(default)]
-    region: String,
-    #[serde(default)]
-    endpoint: String,
-    #[serde(default)]
-    access_key_id: String,
-    #[serde(default)]
-    secret_key: String,
-    #[serde(default)]
-    bucket: String,
-    #[serde(default)]
-    prefix: String,
-    #[serde(default)]
-    public_url_base: String,
-    #[serde(default)]
-    force_path_style: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -217,43 +190,6 @@ pub(crate) fn home_dir() -> PathBuf {
 
 fn settings_path() -> PathBuf {
     home_dir().join(SETTINGS_DIR).join(SETTINGS_FILE)
-}
-
-/// 旧版数据迁移：~/.sparrow / ~/.mdlite → ~/.wrenmd（config.json / images.json）。
-/// 优先从 .sparrow 迁移，其次 .mdlite；仅当目标不存在且旧文件存在时拷贝，幂等；启动时调用一次。
-fn migrate_legacy_data() {
-    let new_dir = home_dir().join(SETTINGS_DIR);
-    for legacy_name in [".sparrow", ".mdlite"] {
-        let old_dir = home_dir().join(legacy_name);
-        if !old_dir.is_dir() {
-            continue;
-        }
-        let mut migrated: Vec<&str> = Vec::new();
-        for name in [SETTINGS_FILE, "images.json"] {
-            let from = old_dir.join(name);
-            let to = new_dir.join(name);
-            if !from.is_file() || to.exists() {
-                continue;
-            }
-            let copied = fs::create_dir_all(&new_dir)
-                .map_err(|e| e.to_string())
-                .and_then(|_| fs::copy(&from, &to).map(|_| ()).map_err(|e| e.to_string()));
-            match copied {
-                Ok(()) => migrated.push(name),
-                Err(e) => eprintln!("[migrate] 迁移 {name} 失败: {e}"),
-            }
-        }
-        if !migrated.is_empty() {
-            logger::record(
-                "app.migrate",
-                None,
-                serde_json::json!({ "from": legacy_name, "items": migrated }),
-                serde_json::Value::Null,
-                None,
-                0,
-            );
-        }
-    }
 }
 
 #[tauri::command]
@@ -547,13 +483,13 @@ fn scan_dir(dir: &Path) -> Vec<FileEntry> {
                 continue;
             }
             let path = item.path();
+            let meta = item.metadata().ok();
             let (children, word_count, size) = if is_dir {
                 (Some(scan_dir(&path)), None, None)
             } else {
-                let size = item.metadata().ok().map(|m| m.len());
+                let size = meta.as_ref().map(|m| m.len());
                 (None, file_word_count(&path), size)
             };
-            let meta = item.metadata().ok();
             entries.push(FileEntry {
                 name,
                 path: path.to_string_lossy().to_string(),
@@ -670,18 +606,6 @@ fn read_text_file(path: String) -> Result<String, String> {
     logged_result!("file.read", Some(path.as_str()), serde_json::json!({}), read_text_file_impl(Path::new(&path)))
 }
 
-// 批量读取多个文件（文件夹打开 / 启动恢复用），读不到的跳过
-#[tauri::command]
-fn read_text_files(paths: Vec<String>) -> Result<Vec<FileContent>, String> {
-    let mut out = Vec::with_capacity(paths.len());
-    for p in paths {
-        if let Ok(content) = read_text_file_impl(Path::new(&p)) {
-            out.push(FileContent { path: p, content });
-        }
-    }
-    Ok(out)
-}
-
 /// 原样返回文件字节（base64）：前端在 UTF-8 失败时兜底解码 GBK / UTF-16 文本
 #[tauri::command]
 fn read_file_base64(path: String) -> Result<String, String> {
@@ -780,6 +704,46 @@ fn rename_path(path: String, new_name: String) -> Result<String, String> {
     )
 }
 
+fn do_move_path(src: &str, target_dir: &str) -> Result<String, String> {
+    let src_path = PathBuf::from(src);
+    let dir_path = PathBuf::from(target_dir);
+    if !src_path.exists() {
+        return Err("源文件或文件夹不存在".into());
+    }
+    if !dir_path.is_dir() {
+        return Err("目标路径不是文件夹".into());
+    }
+    let file_name = src_path
+        .file_name()
+        .ok_or_else(|| "无法解析源文件名".to_string())?;
+    let dst_path = dir_path.join(file_name);
+
+    // 规范化比较，防止把文件夹拖进自身或其子目录
+    let norm_src = src_path.canonicalize().unwrap_or_else(|_| src_path.clone());
+    let norm_dir = dir_path.canonicalize().unwrap_or_else(|_| dir_path.clone());
+    if norm_src.parent().is_some_and(|p| p == norm_dir) {
+        return Ok(src.to_string());
+    }
+    if src_path.is_dir() && (norm_dir == norm_src || norm_dir.starts_with(&norm_src)) {
+        return Err("不能将文件夹移动到自身或其子目录中".into());
+    }
+    if dst_path.exists() {
+        return Err("目标目录已存在同名文件或文件夹".into());
+    }
+    fs::rename(&src_path, &dst_path).map_err(|e| format!("移动失败: {e}"))?;
+    Ok(dst_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn move_path(src: String, target_dir: String) -> Result<String, String> {
+    logged_result!(
+        "file.move",
+        Some(src.as_str()),
+        serde_json::json!({ "target_dir": target_dir }),
+        do_move_path(&src, &target_dir)
+    )
+}
+
 fn do_delete_path(path: &str) -> Result<(), String> {
     let p = PathBuf::from(path);
     if p.is_dir() {
@@ -792,11 +756,6 @@ fn do_delete_path(path: &str) -> Result<(), String> {
 #[tauri::command]
 fn delete_path(path: String) -> Result<(), String> {
     logged_result!("file.delete", Some(path.as_str()), serde_json::json!({}), do_delete_path(&path))
-}
-
-#[tauri::command]
-fn get_home_dir() -> String {
-    home_dir().to_string_lossy().to_string()
 }
 
 /// 判断截断的字节串是否是一个合法 UTF-8 字符的前缀。
@@ -905,7 +864,7 @@ fn save_images(images: &[ImageRecord]) -> Result<(), String> {
 #[tauri::command]
 fn list_images() -> Vec<ImageRecord> {
     let mut images = read_images();
-    images.sort_by(|a, b| b.uploaded_at.cmp(&a.uploaded_at));
+    images.sort_by_key(|a| std::cmp::Reverse(a.uploaded_at));
     images
 }
 
@@ -916,69 +875,17 @@ fn delete_image(id: String) -> Result<(), String> {
     save_images(&next)
 }
 
-async fn do_upload_image_to_s3(
+async fn do_upload_image(
     data_base64: String,
     mime: String,
     file_name: String,
     source_path: Option<String>,
 ) -> Result<ImageRecord, String> {
     let cfg = get_settings().image_host;
-    if !cfg.enabled {
-        return Err("图床未启用".into());
-    }
-    if cfg.endpoint.is_empty() || cfg.bucket.is_empty() {
-        return Err("图床配置不完整：缺少 endpoint 或 bucket".into());
-    }
-
     let bytes = general_purpose::STANDARD
         .decode(data_base64)
         .map_err(|e| e.to_string())?;
-
-    let region = Region::Custom {
-        region: cfg.region.clone(),
-        endpoint: cfg.endpoint.clone(),
-    };
-    let credentials = Credentials::new(
-        Some(cfg.access_key_id.as_str()),
-        Some(cfg.secret_key.as_str()),
-        None,
-        None,
-        None,
-    )
-    .map_err(|e| e.to_string())?;
-
-    let mut bucket = Bucket::new(&cfg.bucket, region, credentials).map_err(|e| e.to_string())?;
-    if cfg.force_path_style {
-        bucket = bucket.with_path_style();
-    }
-
-    let prefix = if cfg.prefix.is_empty() {
-        String::new()
-    } else {
-        format!("{}/", cfg.prefix.trim_end_matches('/'))
-    };
-    let key = format!("{prefix}{file_name}");
-
-    bucket
-        .put_object_with_content_type(&key, &bytes, &mime)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    // 公网 URL：优先用户填的 publicUrlBase；为空则从 endpoint/bucket 推导。
-    // 旧逻辑在 base 为空时退化成裸文件名（![](xxx.png) 渲染必失败），且拼接漏掉 prefix。
-    let base = cfg.public_url_base.trim().trim_end_matches('/');
-    let endpoint = cfg.endpoint.trim().trim_end_matches('/');
-    let host = endpoint
-        .strip_prefix("https://")
-        .or_else(|| endpoint.strip_prefix("http://"))
-        .unwrap_or(endpoint);
-    let url = if !base.is_empty() {
-        format!("{base}/{prefix}{file_name}")
-    } else if cfg.force_path_style {
-        format!("https://{host}/{}/{prefix}{file_name}", cfg.bucket)
-    } else {
-        format!("https://{}.{host}/{prefix}{file_name}", cfg.bucket)
-    };
+    let url = image_host::upload(&cfg, &bytes, &mime, &file_name, source_path.as_deref()).await?;
 
     let uploaded_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1002,54 +909,25 @@ async fn do_upload_image_to_s3(
 }
 
 #[tauri::command]
-async fn upload_image_to_s3(
+async fn upload_image(
     data_base64: String,
     mime: String,
     file_name: String,
     source_path: Option<String>,
 ) -> Result<ImageRecord, String> {
-    // 先克隆给日志用：do_ 会 move 掉 source_path
     let log_project = source_path.clone();
     logged_result!(
         "image.upload",
         log_project.as_deref(),
         serde_json::json!({ "file": file_name, "mime": mime }),
-        do_upload_image_to_s3(data_base64, mime, file_name, source_path).await
+        do_upload_image(data_base64, mime, file_name, source_path).await
     )
 }
 
 #[tauri::command]
 async fn test_image_host() -> Result<String, String> {
     let cfg = get_settings().image_host;
-    if !cfg.enabled {
-        return Err("图床未启用".into());
-    }
-    if cfg.endpoint.is_empty() || cfg.bucket.is_empty() {
-        return Err("图床配置不完整：缺少 endpoint 或 bucket".into());
-    }
-
-    let region = Region::Custom {
-        region: cfg.region.clone(),
-        endpoint: cfg.endpoint.clone(),
-    };
-    let credentials = Credentials::new(
-        Some(cfg.access_key_id.as_str()),
-        Some(cfg.secret_key.as_str()),
-        None,
-        None,
-        None,
-    )
-    .map_err(|e| e.to_string())?;
-    let mut bucket = Bucket::new(&cfg.bucket, region, credentials).map_err(|e| e.to_string())?;
-    if cfg.force_path_style {
-        bucket = bucket.with_path_style();
-    }
-
-    bucket
-        .list("".to_string(), Some("/".into()))
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok("连接成功，图床配置有效".into())
+    image_host::test_connection(&cfg).await
 }
 
 // ===== 行为日志：读取/清除/打开目录（设置页用）=====
@@ -1066,6 +944,279 @@ fn get_log_info() -> serde_json::Value {
         "max_entries": logger::max_entries(),
     });
     logged_value!("logs.info", None, serde_json::json!({}), out)
+}
+
+/// 自定义主题目录：~/.wrenmd/themes/
+fn themes_dir() -> Option<PathBuf> {
+    dirs::home_dir().map(|h| h.join(".wrenmd").join("themes"))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CustomThemeFile {
+    id: String,
+    name: String,
+    #[serde(default)]
+    light: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    dark: std::collections::BTreeMap<String, String>,
+}
+
+fn sanitize_theme_tokens(
+    raw: std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    raw.into_iter()
+        .filter(|(k, v)| k.starts_with("--") && !v.trim().is_empty())
+        .collect()
+}
+
+/// 确保 ~/.wrenmd/themes/ 目录存在；仅在目录首次创建时释放默认内置主题文件，用户删除后不会自动恢复
+fn ensure_themes_dir() -> Result<PathBuf, String> {
+    let Some(dir) = themes_dir() else {
+        return Err("无法定位主题目录".to_string());
+    };
+    if !dir.exists() {
+        fs::create_dir_all(&dir).map_err(|e| format!("创建主题目录失败: {e}"))?;
+        let seeds: &[(&str, serde_json::Value)] = &[
+            (
+                "prism.json",
+                serde_json::json!({
+                    "id": "prism",
+                    "name": "多彩标题",
+                    "light": {
+                        "--md-h1": "#b45309",
+                        "--md-h2": "#1d4ed8",
+                        "--md-h3": "#047857",
+                        "--md-h4": "#6d28d9",
+                        "--md-h5": "#be185d",
+                        "--md-h6": "#0f766e",
+                        "--md-h1-border": "rgba(180, 83, 9, 0.25)",
+                        "--md-h2-border": "rgba(29, 78, 216, 0.2)",
+                        "--md-bold": "#111827",
+                        "--md-italic": "#4b5563",
+                        "--md-quote-border": "#d97706",
+                        "--md-quote-bg": "#fffbeb",
+                        "--md-inline-code-fg": "#be123c",
+                        "--md-inline-code-bg": "rgba(190, 18, 60, 0.06)",
+                        "--md-list-marker": "#d97706"
+                    },
+                    "dark": {
+                        "--md-h1": "#fbbf24",
+                        "--md-h2": "#60a5fa",
+                        "--md-h3": "#34d399",
+                        "--md-h4": "#a78bfa",
+                        "--md-h5": "#f472b6",
+                        "--md-h6": "#2dd4bf",
+                        "--md-h1-border": "rgba(251, 191, 36, 0.28)",
+                        "--md-h2-border": "rgba(96, 165, 250, 0.22)",
+                        "--md-bold": "#ffffff",
+                        "--md-italic": "#d4d4d8",
+                        "--md-quote-border": "#f59e0b",
+                        "--md-quote-bg": "rgba(245, 158, 11, 0.08)",
+                        "--md-inline-code-fg": "#fda4af",
+                        "--md-inline-code-bg": "rgba(253, 164, 175, 0.1)",
+                        "--md-list-marker": "#f59e0b"
+                    }
+                }),
+            ),
+            (
+                "paper.json",
+                serde_json::json!({
+                    "id": "paper",
+                    "name": "宣纸墨韵",
+                    "light": {
+                        "--md-bg": "#faf7f0",
+                        "--md-fg": "#292524",
+                        "--md-fg-muted": "#57534e",
+                        "--md-h1": "#7c2d12",
+                        "--md-h2": "#1e3a5f",
+                        "--md-h3": "#365314",
+                        "--md-h4": "#4c1d95",
+                        "--md-h5": "#78716c",
+                        "--md-h6": "#78716c",
+                        "--md-h1-border": "#e7dfd0",
+                        "--md-h2-border": "#e7dfd0",
+                        "--md-link": "#9a3412",
+                        "--md-link-hover": "#7c2d12",
+                        "--md-quote-bg": "#f3ede0",
+                        "--md-quote-fg": "#57534e",
+                        "--md-quote-border": "#b45309",
+                        "--md-code-bg": "#f2ece0",
+                        "--md-code-header-bg": "#ebe3d3",
+                        "--md-code-border": "#e3dac8",
+                        "--md-inline-code-fg": "#9a3412",
+                        "--md-inline-code-bg": "#efe8d9",
+                        "--md-table-border": "#e3dac8",
+                        "--md-table-header-bg": "#f2ece0",
+                        "--md-table-row-alt-bg": "#f5f0e5",
+                        "--md-hr": "#e3dac8",
+                        "--ed-active-line-bg": "rgba(120, 90, 40, 0.06)"
+                    },
+                    "dark": {
+                        "--md-bg": "#191714",
+                        "--md-fg": "#e7e2d8",
+                        "--md-fg-muted": "#a8a29e",
+                        "--md-h1": "#f59e0b",
+                        "--md-h2": "#93c5fd",
+                        "--md-h3": "#a3e635",
+                        "--md-h4": "#c4b5fd",
+                        "--md-h5": "#a8a29e",
+                        "--md-h6": "#a8a29e",
+                        "--md-h1-border": "#2e2a24",
+                        "--md-h2-border": "#2e2a24",
+                        "--md-link": "#fbbf24",
+                        "--md-link-hover": "#fde68a",
+                        "--md-quote-bg": "#211e1a",
+                        "--md-quote-fg": "#b8b2a7",
+                        "--md-quote-border": "#d97706",
+                        "--md-code-bg": "#211e1a",
+                        "--md-code-header-bg": "#28241f",
+                        "--md-code-border": "#302b24",
+                        "--md-inline-code-fg": "#fdba74",
+                        "--md-inline-code-bg": "rgba(253, 186, 116, 0.1)",
+                        "--md-table-border": "#302b24",
+                        "--md-table-header-bg": "#24201b",
+                        "--md-table-row-alt-bg": "#1f1c18",
+                        "--md-hr": "#302b24"
+                    }
+                }),
+            ),
+            (
+                "forest.json",
+                serde_json::json!({
+                    "id": "forest",
+                    "name": "森林苔绿",
+                    "light": {
+                        "--md-bg": "#f8fbf9",
+                        "--md-fg": "#1c2b22",
+                        "--md-fg-muted": "#4b6355",
+                        "--md-h1": "#14532d",
+                        "--md-h2": "#115e59",
+                        "--md-h3": "#1e40af",
+                        "--md-h4": "#3f6212",
+                        "--md-h5": "#4b6355",
+                        "--md-h6": "#64748b",
+                        "--md-h1-border": "#d7e7dd",
+                        "--md-h2-border": "#d7e7dd",
+                        "--md-link": "#0f766e",
+                        "--md-link-hover": "#115e59",
+                        "--md-quote-bg": "#eef6f1",
+                        "--md-quote-fg": "#3f5749",
+                        "--md-quote-border": "#10b981",
+                        "--md-list-marker": "#10b981",
+                        "--md-task-checked-bg": "#059669",
+                        "--md-code-bg": "#eff5f1",
+                        "--md-code-header-bg": "#e4efe8",
+                        "--md-code-border": "#d7e7dd",
+                        "--md-inline-code-fg": "#0f766e",
+                        "--md-inline-code-bg": "rgba(15, 118, 110, 0.08)",
+                        "--md-table-border": "#d7e7dd",
+                        "--md-table-header-bg": "#edf5f0",
+                        "--md-table-row-alt-bg": "#f3f9f5",
+                        "--md-hr": "#d7e7dd"
+                    },
+                    "dark": {
+                        "--md-bg": "#111915",
+                        "--md-fg": "#e2eee7",
+                        "--md-fg-muted": "#94afa0",
+                        "--md-h1": "#4ade80",
+                        "--md-h2": "#2dd4bf",
+                        "--md-h3": "#60a5fa",
+                        "--md-h4": "#a3e635",
+                        "--md-h5": "#94afa0",
+                        "--md-h6": "#94a3b8",
+                        "--md-h1-border": "#213329",
+                        "--md-h2-border": "#213329",
+                        "--md-link": "#34d399",
+                        "--md-link-hover": "#6ee7b7",
+                        "--md-quote-bg": "#17231d",
+                        "--md-quote-fg": "#a2bdb0",
+                        "--md-quote-border": "#10b981",
+                        "--md-list-marker": "#34d399",
+                        "--md-task-checked-bg": "#10b981",
+                        "--md-code-bg": "#16211b",
+                        "--md-code-header-bg": "#1c2a23",
+                        "--md-code-border": "#24382d",
+                        "--md-inline-code-fg": "#5eead4",
+                        "--md-inline-code-bg": "rgba(94, 234, 212, 0.1)",
+                        "--md-table-border": "#24382d",
+                        "--md-table-header-bg": "#18251e",
+                        "--md-table-row-alt-bg": "#141f19",
+                        "--md-hr": "#24382d"
+                    }
+                }),
+            ),
+        ];
+        for (file_name, val) in seeds {
+            if let Ok(text) = serde_json::to_string_pretty(val) {
+                let _ = fs::write(dir.join(file_name), text);
+            }
+        }
+    }
+    Ok(dir)
+}
+
+/// 读取 ~/.wrenmd/themes/*.json 中的全部主题文件（支持 light / dark 双模式配色）
+#[tauri::command]
+fn list_custom_themes() -> Result<Vec<CustomThemeFile>, String> {
+    let dir = ensure_themes_dir()?;
+    let mut themes = Vec::new();
+    let entries = fs::read_dir(&dir).map_err(|e| format!("读取主题目录失败: {e}"))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("json")) != Some(true) {
+            continue;
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("theme")
+            .to_string();
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            continue;
+        };
+        let id = val
+            .get("id")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty() && s.trim() != "default")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|| stem.clone());
+        let name = val
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&stem)
+            .to_string();
+        let light = val
+            .get("light")
+            .and_then(|v| serde_json::from_value::<std::collections::BTreeMap<String, String>>(v.clone()).ok())
+            .map(sanitize_theme_tokens)
+            .unwrap_or_default();
+        let dark = val
+            .get("dark")
+            .and_then(|v| serde_json::from_value::<std::collections::BTreeMap<String, String>>(v.clone()).ok())
+            .map(sanitize_theme_tokens)
+            .unwrap_or_default();
+        themes.push(CustomThemeFile {
+            id,
+            name,
+            light,
+            dark,
+        });
+    }
+    themes.sort_by_key(|a| a.name.to_lowercase());
+    Ok(themes)
+}
+
+/// 打开 ~/.wrenmd/themes/ 目录
+#[tauri::command]
+fn open_themes_dir() -> Result<String, String> {
+    let dir = ensure_themes_dir()?;
+    tauri_plugin_opener::open_path(&dir, None::<&str>).map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().to_string())
 }
 
 /// 在文件管理器中打开日志目录并选中今天文件（reveal）
@@ -1401,24 +1552,28 @@ mod snap {
     use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::{Mutex, OnceLock};
     use tauri::{AppHandle, Emitter};
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, IsZoomed, RegisterClassW, SetLayeredWindowAttributes,
-        SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, HTMAXBUTTON, HWND_TOP, LWA_ALPHA,
-        SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_SHOWWINDOW, WM_NCLBUTTONDBLCLK,
-        WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCHITTEST, WM_NCMOUSEMOVE, WM_NCMOUSELEAVE,
-        WNDCLASSW, WS_CHILD, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_VISIBLE,
+        CallWindowProcW, CreateWindowExW, DefWindowProcW, IsZoomed, RegisterClassW,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_WNDPROC,
+        HTMAXBUTTON, HWND_TOP, SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+        WM_ERASEBKGND, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCHITTEST,
+        WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WNDCLASSW, WNDPROC, WS_CHILD, WS_VISIBLE,
     };
 
     static SINK: AtomicIsize = AtomicIsize::new(0);
     static PARENT: AtomicIsize = AtomicIsize::new(0);
+    static ORIG_PARENT_PROC: AtomicIsize = AtomicIsize::new(0);
     static APP: OnceLock<AppHandle> = OnceLock::new();
     /// (悬停, 按下)：页面在汇子窗口下方收不到鼠标，状态通过事件回传用于绘制反馈
     static STATE: Mutex<(bool, bool)> = Mutex::new((false, false));
+    /// 最大化按钮矩形（客户区物理像素 [left, top, right, bottom]）
+    static BUTTON_RECT: Mutex<Option<[i32; 4]>> = Mutex::new(None);
 
     #[derive(Clone, serde::Serialize)]
     struct ButtonState {
@@ -1437,11 +1592,16 @@ mod snap {
         let _ = app.emit("win-max-button", ButtonState { hover, pressed });
     }
 
+    /// 输入汇子窗口：盖在 WebView2 上方，返回 HTMAXBUTTON 挡住 WebView2 并处理悬停/点击
     unsafe extern "system" fn sink_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match msg {
+            WM_ERASEBKGND => 1,
+            WM_PAINT => {
+                ValidateRect(hwnd, std::ptr::null());
+                0
+            }
             WM_NCHITTEST => HTMAXBUTTON as LRESULT,
             WM_NCMOUSEMOVE => {
-                // 非客户区不会自动发 leave，需要主动申请
                 let mut track = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
                     dwFlags: TME_LEAVE | TME_NONCLIENT,
@@ -1474,6 +1634,69 @@ mod snap {
         }
     }
 
+    /// 顶层主窗口子类化过程：由顶层窗口亲自返回 HTMAXBUTTON，才能触发 Win11 原生贴靠布局
+    unsafe extern "system" fn parent_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        let orig: WNDPROC = std::mem::transmute(ORIG_PARENT_PROC.load(Ordering::Relaxed));
+        match msg {
+            WM_NCHITTEST => {
+                if let Ok(guard) = BUTTON_RECT.try_lock() {
+                    if let Some([left, top, right, bottom]) = *guard {
+                        let mut pt = POINT {
+                            x: (lp & 0xFFFF) as i16 as i32,
+                            y: ((lp >> 16) & 0xFFFF) as i16 as i32,
+                        };
+                        if ScreenToClient(hwnd, &mut pt) != 0
+                            && pt.x >= left
+                            && pt.x < right
+                            && pt.y >= top
+                            && pt.y < bottom
+                        {
+                            return HTMAXBUTTON as LRESULT;
+                        }
+                    }
+                }
+                CallWindowProcW(orig, hwnd, msg, wp, lp)
+            }
+            WM_NCMOUSEMOVE => {
+                if wp == HTMAXBUTTON as WPARAM {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE | TME_NONCLIENT,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    TrackMouseEvent(&mut track);
+                    let pressed = STATE.try_lock().map(|g| g.1).unwrap_or(false);
+                    emit_state(true, pressed);
+                    return 0;
+                }
+                emit_state(false, false);
+                CallWindowProcW(orig, hwnd, msg, wp, lp)
+            }
+            WM_NCMOUSELEAVE => {
+                emit_state(false, false);
+                CallWindowProcW(orig, hwnd, msg, wp, lp)
+            }
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+                if wp == HTMAXBUTTON as WPARAM {
+                    emit_state(true, true);
+                    return 0;
+                }
+                CallWindowProcW(orig, hwnd, msg, wp, lp)
+            }
+            WM_NCLBUTTONUP => {
+                if wp == HTMAXBUTTON as WPARAM {
+                    let cmd = if IsZoomed(hwnd) != 0 { SW_RESTORE } else { SW_MAXIMIZE };
+                    ShowWindow(hwnd, cmd);
+                    emit_state(true, false);
+                    return 0;
+                }
+                CallWindowProcW(orig, hwnd, msg, wp, lp)
+            }
+            _ => CallWindowProcW(orig, hwnd, msg, wp, lp),
+        }
+    }
+
     pub fn install(app: &AppHandle, raw_hwnd: isize) {
         if raw_hwnd == 0 || SINK.load(Ordering::Relaxed) != 0 {
             return;
@@ -1491,7 +1714,7 @@ mod snap {
             };
             RegisterClassW(&wc);
             let sink = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOOLWINDOW,
+                0,
                 class.as_ptr(),
                 std::ptr::null(),
                 WS_CHILD | WS_VISIBLE,
@@ -1505,19 +1728,20 @@ mod snap {
                 std::ptr::null(),
             );
             if sink.is_null() {
+                let err = GetLastError();
                 crate::logger::log_value(
                     "snap.install",
                     None,
                     serde_json::json!({}),
-                    &"create_failed",
+                    &format!("create_failed err={err}"),
                     0,
                 );
                 return;
             }
-            // alpha = 1：视觉上不可见，但仍参与命中测试（置 0 也能命中，取 1 更保险）
-            SetLayeredWindowAttributes(sink, 0, 1, LWA_ALPHA);
             // WebView2 会把自己提到最上层，创建后立即置顶保证盖在页面之上
             SetWindowPos(sink, HWND_TOP, 0, 0, 1, 1, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let orig = SetWindowLongPtrW(raw_hwnd as HWND, GWLP_WNDPROC, parent_proc as *const () as isize);
+            ORIG_PARENT_PROC.store(orig, Ordering::Relaxed);
             SINK.store(sink as isize, Ordering::Relaxed);
             PARENT.store(raw_hwnd, Ordering::Relaxed);
             crate::logger::log_value(
@@ -1536,6 +1760,9 @@ mod snap {
 
     /// 更新汇子窗口位置（客户区物理像素）；None 表示移出可视区域
     pub fn set_rect(rect: Option<[f64; 4]>) {
+        if let Ok(mut guard) = BUTTON_RECT.lock() {
+            *guard = rect.map(|r| [r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32]);
+        }
         let sink = SINK.load(Ordering::Relaxed) as HWND;
         if sink.is_null() {
             return;
@@ -1618,7 +1845,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            migrate_legacy_data();
             logger::log_app_start(cfg!(debug_assertions), 0);
             // 自绘标题栏：挂上窗口过程，让最大化按钮拥有系统贴靠布局
             #[cfg(windows)]
@@ -1646,10 +1872,11 @@ pub fn run() {
             get_settings,
             save_settings,
             list_system_fonts,
+            list_custom_themes,
+            open_themes_dir,
             new_window,
             open_directory,
             read_text_file,
-            read_text_files,
             read_file_base64,
             show_file_properties,
             set_max_button_rect,
@@ -1657,15 +1884,15 @@ pub fn run() {
             create_text_file,
             create_directory,
             rename_path,
+            move_path,
             delete_path,
-            get_home_dir,
             is_likely_binary,
             get_temp_dir,
             write_binary_file,
             copy_file,
             list_images,
             delete_image,
-            upload_image_to_s3,
+            upload_image,
             test_image_host,
             resolve_path,
             search_workspace_content,

@@ -16,7 +16,7 @@ export type TipSide = "right" | "top" | "bottom";
 export interface TipPayload {
   /** 首行：主文本（名称等），可省略 */
   title?: string;
-  /** 次行：附加信息，如「3 个文件 · 2 个文件夹」 */
+  /** 次行：附加信息，如「3 个文件 | 2 个文件夹」 */
   lines?: string[];
   /** 锚点矩形（视口坐标），决定偏移与箭头位置 */
   anchor: TipAnchor;

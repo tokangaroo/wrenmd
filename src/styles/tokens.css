@@ -1,20 +1,23 @@
 /* ============================================================
    WrenMD 颜色令牌（唯一来源）
-   两层结构：
-   一、派生公式 —— 颜色之间的关系（color-mix），不是具体值；
-       随各主题块的基础 token 自动求解，一份定义全主题通用
-   二、主题块 —— 每套主题一个 :root[data-theme="X"]，写全全部
-       颜色值（42 项：基础 12 + 界面功能 8 + 语法高亮 14 + 图表 8），
-       块内自足、互不依赖；浅色兼任默认兜底（裸 :root 匹配，
-       防止 JS 写入 data-theme 前的首帧裸奔）
-   加新主题：整块复制「二、浅色主题」，重命名选择器、逐项改色值，
-   再到 src/lib/theme.ts 的 THEMES 注册一行
+   三层解耦架构：
+   一、语义与派生默认层（:root）
+       - --ui-* 派生公式（color-mix）
+       - --md-* Markdown 文档语义令牌（默认自动回退到 --ui-*）
+       - --ed-* 源码编辑器语义令牌（默认自动回退到 --md-* / --ui-*）
+   二、浅色底座（:root, :root[data-theme="light"]）
+       - 基础 12 + 界面功能 8 + 语法高亮 14 + 图表 8
+   三、深色底座（:root[data-theme="dark"]）
+       - 与浅色底座对称的 42 项完整色板
+   四、配色主题覆盖（由 src/lib/theme.ts 注入或 ~/.wrenmd/themes/*.json 加载）
+       - 每个主题可同时提供 light 与 dark 两套变量覆盖
+       - 随「外观模式（浅色 / 深色 / 跟随系统）」自动切换对应变体
    约定：任何样式规则禁止写裸 rgba() / #hex（本文件除外）
    ============================================================ */
 
-/* 一、派生公式（浅色默认值兜底：无 data-theme 时按浅色求解） */
-:root,
-:root[data-theme="light"] {
+/* 一、派生公式与语义默认回退层（一份定义，所有主题与亮/暗模式通用） */
+:root {
+  /* 1. 界面派生公式 */
   --ui-selected: color-mix(in srgb, var(--ui-fg) 8%, transparent);
   --ui-danger-soft: color-mix(in srgb, var(--ui-danger) 12%, transparent);
   --ui-danger-hover: color-mix(in srgb, var(--ui-danger) 88%, #000);
@@ -27,16 +30,95 @@
   --ui-inline-code-bg: color-mix(in srgb, var(--ui-fg) 5.5%, transparent);
   --ui-code-label-bg: color-mix(in srgb, var(--ui-fg) 4%, transparent);
   --ui-accent-hover: color-mix(in srgb, var(--ui-accent) 82%, var(--ui-fg));
+
+  /* 2. Markdown 文档语义层（--md-*） */
+  /* 画布与正文 */
+  --md-bg: var(--ui-bg);
+  --md-fg: var(--ui-fg);
+  --md-fg-muted: var(--ui-fg-muted);
+  --md-selection-bg: var(--ui-selection);
+
+  /* 六级标题（可按主题为 H1-H6 分别指定独立颜色） */
+  --md-h1: var(--md-fg);
+  --md-h2: var(--md-fg);
+  --md-h3: var(--md-fg);
+  --md-h4: var(--md-fg);
+  --md-h5: var(--md-fg-muted);
+  --md-h6: var(--md-fg-muted);
+  --md-h1-border: var(--ui-border);
+  --md-h2-border: var(--ui-border);
+
+  /* 行内格式 */
+  --md-bold: inherit;
+  --md-italic: inherit;
+  --md-del: var(--md-fg-muted);
+  --md-mark-bg: var(--ui-mark-bg);
+  --md-mark-fg: inherit;
+  --md-link: var(--ui-accent);
+  --md-link-hover: var(--ui-accent-hover);
+  --md-link-underline: color-mix(in srgb, var(--md-link) 35%, transparent);
+
+  /* 引用块 */
+  --md-quote-bg: var(--ui-bg-sub);
+  --md-quote-fg: var(--md-fg-muted);
+  --md-quote-border: var(--ui-border);
+
+  /* 列表、缩进线与任务清单 */
+  --md-list-marker: var(--ui-fg-faint);
+  --md-indent-guide: var(--ui-border);
+  --md-task-border: var(--ui-border);
+  --md-task-checked-bg: var(--ui-accent);
+  --md-task-checked-fg: var(--ui-contrast);
+  --md-task-done-fg: var(--ui-fg-faint);
+
+  /* 代码（行内代码与代码块） */
+  --md-inline-code-fg: var(--md-fg);
+  --md-inline-code-bg: var(--ui-inline-code-bg);
+  --md-inline-code-border: transparent;
+  --md-code-bg: var(--ui-code-bg);
+  --md-code-border: var(--ui-border);
+  --md-code-header-bg: var(--ui-code-label-bg);
+  --md-code-lang-fg: var(--ui-fg-faint);
+
+  /* 表格 */
+  --md-table-border: var(--ui-border);
+  --md-table-header-bg: var(--ui-bg-sub);
+  --md-table-header-fg: var(--md-fg);
+  --md-table-row-alt-bg: var(--ui-bg-sub);
+  --md-table-row-hover-bg: var(--ui-selection);
+
+  /* 其他块级与行内装饰 */
+  --md-hr: var(--ui-border);
+  --md-kbd-bg: var(--ui-bg-sub);
+  --md-kbd-fg: var(--md-fg);
+  --md-kbd-border: var(--ui-border);
+  --md-footnote-fg: var(--md-fg-muted);
+  --md-fold-arrow: var(--ui-fg-faint);
+
+  /* 3. 源码编辑器语义层（--ed-*） */
+  --ed-bg: var(--md-bg);
+  --ed-fg: var(--md-fg);
+  --ed-gutter-fg: var(--ui-fg-muted);
+  --ed-gutter-active-fg: var(--md-fg);
+  --ed-active-line-bg: var(--ui-hover);
+  --ed-cursor: var(--ui-accent);
+  --ed-selection-bg: var(--md-selection-bg);
+  --ed-syntax-marker: var(--ui-fg-faint);
+  --ed-codeblock-bg: var(--md-code-bg);
+  --ed-codeblock-active-bg: var(--ui-code-bg-active);
+  --ed-codeblock-border: var(--md-code-border);
+  --ed-inline-code-bg: var(--md-inline-code-bg);
+  --ed-changed-bar: var(--ui-accent);
 }
 
-/* 二、浅色主题（42 项完整清单，默认兜底） */
+/* 二、浅色底座（42 项完整清单，默认兜底） */
 :root,
 :root[data-theme="light"] {
   /* 基础 12 */
   --ui-bg: #ffffff;
   --ui-bg-sub: #f7f7f5;
   --ui-fg: #18181b;
-  --ui-fg-muted: #52525b;
+  --ui-fg-muted: #71717a;
   --ui-fg-faint: #a1a1aa;
   --ui-border: #e4e4e7;
   --ui-hover: rgba(0, 0, 0, 0.05);
@@ -45,7 +127,7 @@
   --ui-danger: #dc2626;
   --ui-success: #16a34a;
   --ui-success-soft: rgba(34, 197, 94, 0.14);
-  /* 界面功能 8：对比白（红底图标/开关圆点）、遮罩、三档阴影、快捷键徽标×2、荧光笔 */
+  /* 界面功能 8：对比白、遮罩、三档阴影、快捷键徽标×2、荧光笔 */
   --ui-contrast: #ffffff;
   --ui-mask: rgba(0, 0, 0, 0.3);
   --ui-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -62,14 +144,14 @@
   --hlj-number: #005cc5;
   --hlj-attr: #005cc5;
   --hlj-builtin: #e36209;
-  --hlj-comment: #6a737d;
+  --hlj-comment: var(--ui-fg-muted);
   --hlj-meta: #032f62;
-  --hlj-default: #292524;
+  --hlj-default: var(--ui-fg);
   --hlj-addition-bg: #f0fff4;
   --hlj-addition-fg: #22863a;
   --hlj-deletion-bg: #ffeef0;
   --hlj-deletion-fg: #b31d28;
-  /* 数据图表 8：分类色需要高辨识度与稳定对比，不随品牌色走 */
+  /* 数据图表 8 */
   --chart-accent: #d97706;
   --chart-note-bg: #fef3c7;
   --chart-1: #d97706;
@@ -80,7 +162,7 @@
   --chart-6: #ea580c;
 }
 
-/* 三、深色主题（42 项完整清单，块内自足；改深色只看这一块） */
+/* 三、深色底座（42 项完整清单，块内自足） */
 :root[data-theme="dark"] {
   /* 基础 12 */
   --ui-bg: #141413;
@@ -95,7 +177,7 @@
   --ui-danger: #ef4444;
   --ui-success: #16a34a;
   --ui-success-soft: rgba(34, 197, 94, 0.14);
-  /* 界面功能 8：深色下阴影可整体收敛、遮罩可加深，改这里即可 */
+  /* 界面功能 8 */
   --ui-contrast: #ffffff;
   --ui-mask: rgba(0, 0, 0, 0.3);
   --ui-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -112,14 +194,14 @@
   --hlj-number: #79c0ff;
   --hlj-attr: #79c0ff;
   --hlj-builtin: #ffa657;
-  --hlj-comment: #8b949e;
+  --hlj-comment: var(--ui-fg-muted);
   --hlj-meta: #ff7b72;
-  --hlj-default: #e7e5e4;
+  --hlj-default: var(--ui-fg);
   --hlj-addition-bg: rgba(46, 160, 67, 0.15);
   --hlj-addition-fg: #7ee787;
   --hlj-deletion-bg: rgba(248, 81, 73, 0.15);
   --hlj-deletion-fg: #ffa198;
-  /* 数据图表 8（GitHub Dark 系） */
+  /* 数据图表 8 */
   --chart-accent: #f59e0b;
   --chart-note-bg: #292524;
   --chart-1: #f59e0b;
@@ -129,20 +211,3 @@
   --chart-5: #f472b6;
   --chart-6: #fb923c;
 }
-
-/* ===== 新主题怎么加 =====
-   整块复制「二、浅色主题」（42 项一个不少），重命名选择器后逐项改色值；
-   深底主题把 --ui-hover / --hlj-* / --chart-* 换成上面深色块的对应值，
-   阴影 / 遮罩等「功能 8」也可按主题气质自由调整（不再有"通用值"束缚）。
-   最后到 src/lib/theme.ts 的 THEMES 数组注册一行，设置页自动出现选项。
-   示例（宣纸黛青，浅底系）：
-:root[data-theme="sepia"] {
-  --ui-bg: #faf8f3;  --ui-bg-sub: #f0ede3;  --ui-fg: #262420;
-  --ui-fg-muted: #5f5a4e;  --ui-fg-faint: #a49e8e;  --ui-border: #e3ded0;
-  --ui-hover: rgba(0, 0, 0, 0.05);
-  --ui-accent: #3d5a80;  --ui-accent-soft: rgba(61, 90, 128, 0.1);
-  --ui-danger: #dc2626;
-  --ui-success: #16a34a;  --ui-success-soft: rgba(34, 197, 94, 0.14);
-  --hlj-*（14 项）与 --chart-*（8 项）沿用浅色值即可，需要差异化再逐项覆盖
-}
-*/
